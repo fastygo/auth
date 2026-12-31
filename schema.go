@@ -66,6 +66,14 @@ ALTER TABLE users ADD COLUMN email_verified_at TEXT NULL;
 ALTER TABLE users ADD COLUMN two_factor TEXT NULL;
 `
 
+// APITokensColumnsDDL adds api_tokens.tenant_id (indexed) and api_tokens.revoked_at,
+// as laravel-starter migration 2027_01_01_000001_add_auth_columns does.
+const APITokensColumnsDDL = `
+ALTER TABLE api_tokens ADD COLUMN tenant_id TEXT NULL;
+ALTER TABLE api_tokens ADD COLUMN revoked_at TEXT NULL;
+CREATE INDEX IF NOT EXISTS api_tokens_tenant_id_index ON api_tokens (tenant_id);
+`
+
 // EnsureSystemTables idempotently creates the Entity v3 system tables and adds
 // remember_token, email_verified_at and two_factor columns on users if missing.
 func EnsureSystemTables(ctx context.Context, db *sql.DB, dialect Dialect) error {
@@ -86,6 +94,23 @@ func EnsureSystemTables(ctx context.Context, db *sql.DB, dialect Dialect) error 
 				return err
 			}
 		}
+	}
+	for _, col := range []string{"tenant_id", "revoked_at"} {
+		exists, err := hasColumn(ctx, db, dialect, "api_tokens", col)
+		if err != nil {
+			return err
+		}
+		if exists {
+			continue
+		}
+		if _, err := db.ExecContext(ctx, "ALTER TABLE api_tokens ADD COLUMN "+col+" TEXT NULL"); err != nil {
+			if !strings.Contains(strings.ToLower(err.Error()), "duplicate") && !strings.Contains(strings.ToLower(err.Error()), "already exists") {
+				return err
+			}
+		}
+	}
+	if _, err := db.ExecContext(ctx, "CREATE INDEX IF NOT EXISTS api_tokens_tenant_id_index ON api_tokens (tenant_id)"); err != nil {
+		return err
 	}
 	return nil
 }
