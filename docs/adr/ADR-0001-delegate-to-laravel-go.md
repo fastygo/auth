@@ -388,3 +388,41 @@ that the callback mapping was not implemented is superseded by this section.
   not verified. The two-factor branch of `SocialLogin` relies on the framework and is not separately verified by a
   social login test. The custom-provider security note in A6 (no ID token verification) still applies.
 - Wiring into fastygo/core and AdminitY is left to the host.
+
+### A7 addendum: connecting and disconnecting a provider (2027-01-01)
+
+AdminitY runs with registration disabled and email linking off, so an existing signed-in user connects a provider
+explicitly.
+
+- `Users.LinkSocialRedirect(r, providers, provider)` starts the connection for the current `auth.User[User]`.
+- `Users.LinkSocial(r, providers, provider)` validates the framework callback and writes `provider` and `external_id`
+  to that user's row. It does not sign anyone in, change the session user or regenerate the session. It does not
+  change the user's email, even if the provider reports a different one.
+- `Users.UnlinkSocial(ctx, user)` resets `provider` to `'local'` and `external_id` to NULL. `ctx` must be the
+  `*web.Request`, or a context bridged by `SessionBridge`. The given user must be the signed-in user.
+- All three call the existing `RequirePasswordConfirmed`, which reads `auth.password_confirmed_at`. The host sets
+  `Users.PasswordConfirmationWithin` from `passwordConfirmation.withinMinutes`; zero means three hours.
+
+Limit: the starter `users` table has one `provider` column and one `external_id` column, so each user can connect only
+one external identity. Connecting a different provider, or a different identity of the same provider, returns
+`ErrSocialAlreadyLinked`; the user must disconnect the current identity first. Connecting the identical identity again
+succeeds without changes. `external_id` is also unique across all providers, so an identity held by another user returns
+`ErrSocialIdentityInUse`.
+
+Disconnecting requires a usable local password. If `password_hash` is NULL, empty or not a bcrypt hash,
+`UnlinkSocial` returns `ErrSocialUnlinkNoPassword`, so the user is not locked out.
+
+Callback mode: in Laravel Go v0.7.0, `social.RedirectWith` stores a random `state`, a PKCE verifier and the callback URL
+in the session under `_social.<provider>`. `social.Options` has no field for application intent, so the provider state
+cannot carry it. `LinkSocialRedirect` therefore stores `fastygo_social_link_<provider>` with the initiating user's id in
+the session right before the redirect. `SocialProviders.Redirect` clears that value when starting a login for the same
+provider. `IsSocialLinkCallback` reports the mode, and `Users.SocialCallback` dispatches to `LinkSocial` or
+`SocialLogin`. `SocialLogin` rejects a link-mode callback and `LinkSocial` rejects a login-mode callback with
+`ErrSocialCallbackMode`, so a failed connection never falls back to signing in. `LinkSocial` also requires the signed-in
+user to be the one who started the connection.
+
+`ErrPasswordNotConfirmed` is `ErrPasswordConfirmationRequired`, and `ErrNotAuthenticated` is the framework's
+`auth.ErrUnauthenticated`.
+
+Tests run both modes through the real callback with a local `httptest` provider on SQLite and PostgreSQL. Connecting and
+disconnecting real Google, GitHub, Microsoft and Authfly accounts, and the AdminitY profile buttons, are not verified.

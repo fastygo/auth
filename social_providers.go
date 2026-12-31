@@ -202,11 +202,15 @@ func (s *SocialProviders) ApplyBuiltin(target *lgconfig.Social) error {
 	return nil
 }
 
-// Redirect starts the framework login for a configured provider.
+// Redirect starts the framework login for a configured provider. It clears any
+// pending link mode for this provider in the session.
 func (s *SocialProviders) Redirect(r *web.Request, provider social.Provider) *web.Response {
 	options, err := s.Options(provider)
 	if err != nil {
 		return web.Fail(err)
+	}
+	if r.HasSession() {
+		r.Session().Forget(socialLinkKeyPrefix + string(provider))
 	}
 	return social.RedirectWith(r, provider, options)
 }

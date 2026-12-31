@@ -236,6 +236,9 @@ func (p *Users) SocialLogin(r *web.Request, providers *SocialProviders, provider
 	if providers == nil {
 		return nil, errors.New("auth: social providers are not configured")
 	}
+	if IsSocialLinkCallback(r, provider) {
+		return nil, ErrSocialCallbackMode
+	}
 	options, err := providers.Options(provider)
 	if err != nil {
 		return nil, err

@@ -44,6 +44,10 @@ type Users struct {
 	// Encrypter optionally supplies the crypt.Encrypter used for users.two_factor.
 	// When nil, crypt.From(ctx) is used.
 	Encrypter *crypt.Encrypter
+	// PasswordConfirmationWithin is how long a password confirmation allows
+	// linking and unlinking social identities, corresponding to
+	// passwordConfirmation.withinMinutes. Zero uses the default three hours.
+	PasswordConfirmationWithin time.Duration
 	// TenantOf optionally resolves the tenant of a loaded user. The users
 	// table has no tenant column.
 	TenantOf func(ctx context.Context, u *User) (string, error)

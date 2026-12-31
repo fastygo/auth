@@ -49,3 +49,14 @@ variable names only. See ADR-0001, section A6.
   `users.ResolveSocialUser` does only the database part.
 - Linking by verified email is off by default (`social.linkByVerifiedEmail`). See ADR-0001, section A7, for errors and
   the cases that are not verified.
+
+### Connecting and disconnecting a provider
+
+- Connect: return `users.LinkSocialRedirect(r, providers, provider)` from the profile's connect route.
+- Callback: use `users.SocialCallback(r, providers, provider, opts)`, or check `auth.IsSocialLinkCallback(r, provider)`
+  and call `users.LinkSocial` or `users.SocialLogin`. Start login redirects with `providers.Redirect`.
+- Disconnect: call `users.UnlinkSocial(r, lgauth.User[auth.User](r))`, where `r` is the `*web.Request`.
+- Set `users.PasswordConfirmationWithin = time.Duration(cfg.PasswordConfirmation.WithinMinutes) * time.Minute`.
+
+A user can connect only one external identity, because `users` has a single `provider` and `external_id` pair.
+See the A7 addendum in ADR-0001.
