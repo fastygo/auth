@@ -81,7 +81,7 @@ credentials are nil.
 Provider choice: the provider uses `database/sql` directly instead of the `fastygo/server` store. The server
 store exposes Entity records, not the auth columns, and `ModelUsers` targets the wrong column names. Plain SQL
 with `?`/`$n` placeholders is the least new code and runs on SQLite and PostgreSQL (both tested). MariaDB is
-not tested («не проверено»).
+not tested (not verified).
 
 Note: Laravel Go v0.7.0 `hash` produces bcrypt (`$2y$`), not Argon2id as the table above says.
 
@@ -101,7 +101,7 @@ Known limit: when a user who already has a remember token signs in again with "r
 `AuthRememberToken()` (the stored hash) as the new cookie token. `RememberHash` hashes it again, so that second
 browser's cookie does not restore the session. The browser that received the freshly generated raw token keeps
 working. A password change that re-queues the remember cookie from the hashed incoming token has the same
-effect («не проверено» by test). Fixing this needs a framework change or a decision to accept it.
+effect ((not verified) by test). Fixing this needs a framework change or a decision to accept it.
 
 ### Password confirmation inside the panel
 
@@ -142,7 +142,7 @@ lifetime of the session, and the database store deletes sessions idle longer tha
 restores a session after it expires. Tungsten adds a panel idle timeout of its own: a session key with the last
 activity time, background requests (`X-Admin-Background`) that do not count as activity, sign-out of the current
 device on expiry, and refusal to reopen the panel from a remember cookie. `fastygo/core` needs the same kind of
-thin check on top of the Laravel Go session; it is not part of A1 («не проверено» against v1.0.0).
+thin check on top of the Laravel Go session; it is not part of A1 ((not verified) against v1.0.0).
 
 Tungsten signs in through `auth.Attempt`, and for a user already checked by password through
 `auth.LoginWithTwoFactor`; `auth.ErrTwoFactorRequired` starts the challenge, `auth.CompleteTwoFactorChallenge`
@@ -171,7 +171,7 @@ SHA-256 of the whole token; compare with `subtle.ConstantTimeCompare`; the displ
 only for the UI and is not used for lookup. No schema change. The earlier `<id>.<secret>` format is cancelled.
 `pii.read` is granted only explicitly, never in default scopes; dataset scopes follow `fastygo/core`
 `meta/mcp_keys.go`. `api_tokens` has no tenant, prefix, revoked or dataset column, so tenant binding and
-revocation for keys need a decision in fastygo/entity («не проверено»). If `fastygo/auth` pins
+revocation for keys need a decision in fastygo/entity (not verified). If `fastygo/auth` pins
 `fastygo/server`, pin c79e776 or later.
 
 ## A2: token guard (2027-01-01)
@@ -235,7 +235,7 @@ Mapping to `fastygo/server` capabilities through `domain.NewScopedPrincipal`:
 | `dataset:<id>` | limits all grants to that dataset; without it grants cover `*` |
 
 `dataset:<id>` is a syntax of `fastygo/auth`, not of core. Unknown scopes grant nothing. The principal ID is the
-`api_tokens.id`. The check that the owner's role may grant `pii.read` is not done by the guard («не проверено»
+`api_tokens.id`. The check that the owner's role may grant `pii.read` is not done by the guard ((not verified)
 whether hosts need it); it belongs to key creation.
 
 ### Tenant, expiry, revocation
@@ -308,7 +308,7 @@ implement an OIDC provider.
 
 Security note: for custom providers Laravel Go `v0.7.0` does not verify the ID token (the audience and issuer checks
 exist only for the built-in Google and Microsoft flows). Trust rests on TLS to the token and userinfo endpoints and on
-the userinfo response. The end-to-end Authfly login through `social.OAuth2` is not tested: не проверено.
+the userinfo response. The end-to-end Authfly login through `social.OAuth2` is not tested: not verified.
 
 Open items:
 
