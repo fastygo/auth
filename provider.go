@@ -168,7 +168,7 @@ func (p *Users) ListUsers(ctx context.Context) ([]User, error) {
 	return out, rows.Err()
 }
 
-func now() string { return time.Now().UTC().Format(time.RFC3339) }
+func now() string { return time.Now().UTC().Format(time.RFC3339Nano) }
 
 // CreateUser inserts a new local user with a hashed password.
 func (p *Users) CreateUser(ctx context.Context, email, name, role, password string) (*User, error) {

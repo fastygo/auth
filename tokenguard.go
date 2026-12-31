@@ -78,13 +78,15 @@ func IssueToken() (IssuedToken, error) {
 
 // TokenRecord is the api_tokens row a guard loaded, without the hash.
 type TokenRecord struct {
-	ID        string
-	Name      string
-	UserID    string
-	Scopes    []string
-	ExpiresAt string
-	TenantID  string
-	RevokedAt string
+	ID         string
+	Name       string
+	UserID     string
+	Scopes     []string
+	ExpiresAt  string
+	LastUsedAt string
+	CreatedAt  string
+	TenantID   string
+	RevokedAt  string
 }
 
 // TokenGuardOptions configures [TokenGuard].
@@ -253,7 +255,7 @@ func (g *TokenGuard) Authenticate(r *http.Request) (domain.Principal, error) {
 		return nil, err
 	}
 	_, _ = g.db.ExecContext(ctx, g.bind("UPDATE api_tokens SET last_used_at = ? WHERE id = ?"),
-		g.opts.Now().UTC().Format("2006-01-02T15:04:05Z"), rec.ID)
+		g.opts.Now().UTC().Format(time.RFC3339Nano), rec.ID)
 	return domain.WithTenant(p, tenantID), nil
 }
 
@@ -329,4 +331,230 @@ func (m modulePrincipal) HasOn(datasetID string, cap domain.Capability) bool {
 		return true
 	}
 	return m.ScopedPrincipal.HasOn(datasetID, cap)
+}
+
+// ErrTokenNotFound is returned when a token ID does not exist or was already revoked.
+var ErrTokenNotFound = errors.New("auth: token not found")
+
+// AuthenticateRecord authenticates the bearer token and also returns the loaded TokenRecord.
+func (g *TokenGuard) AuthenticateRecord(r *http.Request) (domain.Principal, TokenRecord, error) {
+	raw, ok := bearerToken(r)
+	if !ok {
+		return nil, TokenRecord{}, domain.ErrUnauthenticated
+	}
+	ctx := r.Context()
+	hash := HashAPIToken(raw)
+
+	cols := "id, name, token_hash, scopes, user_id, expires_at, last_used_at, created_at"
+	if g.opts.TenantColumn {
+		cols += ", tenant_id"
+	}
+	if g.opts.RevokedColumn {
+		cols += ", revoked_at"
+	}
+	row := g.db.QueryRowContext(ctx, g.bind("SELECT "+cols+" FROM api_tokens WHERE token_hash = ?"), hash)
+	var (
+		rec      TokenRecord
+		stored   string
+		scopes   string
+		userID   sql.NullString
+		expires  sql.NullString
+		lastUsed sql.NullString
+		created  sql.NullString
+		tenant   sql.NullString
+		revoked  sql.NullString
+	)
+	dest := []any{&rec.ID, &rec.Name, &stored, &scopes, &userID, &expires, &lastUsed, &created}
+	if g.opts.TenantColumn {
+		dest = append(dest, &tenant)
+	}
+	if g.opts.RevokedColumn {
+		dest = append(dest, &revoked)
+	}
+	if err := row.Scan(dest...); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			_ = subtle.ConstantTimeCompare([]byte(hash), []byte(HashAPIToken("")))
+			return nil, TokenRecord{}, domain.ErrInvalidCredentials
+		}
+		return nil, TokenRecord{}, err
+	}
+	if subtle.ConstantTimeCompare([]byte(hash), []byte(stored)) != 1 {
+		return nil, TokenRecord{}, domain.ErrInvalidCredentials
+	}
+	rec.UserID = userID.String
+	rec.ExpiresAt = expires.String
+	rec.LastUsedAt = lastUsed.String
+	rec.CreatedAt = created.String
+	rec.TenantID = tenant.String
+	rec.RevokedAt = revoked.String
+	if g.opts.RevokedColumn && rec.RevokedAt != "" {
+		return nil, TokenRecord{}, domain.ErrInvalidCredentials
+	}
+	if rec.ExpiresAt != "" {
+		exp, ok := parseTime(rec.ExpiresAt)
+		if !ok || !g.opts.Now().UTC().Before(exp) {
+			return nil, TokenRecord{}, domain.ErrInvalidCredentials
+		}
+	}
+	rec.Scopes = ParseScopes(scopes)
+
+	tenantID := rec.TenantID
+	if !g.opts.TenantColumn && g.opts.TenantOf != nil {
+		var err error
+		if tenantID, err = g.opts.TenantOf(ctx, rec); err != nil {
+			return nil, TokenRecord{}, err
+		}
+	}
+	rec.TenantID = tenantID
+
+	p, err := PrincipalForScopes(rec.ID, rec.Scopes)
+	if err != nil {
+		return nil, TokenRecord{}, err
+	}
+	nowStr := g.opts.Now().UTC().Format(time.RFC3339Nano)
+	_, _ = g.db.ExecContext(ctx, g.bind("UPDATE api_tokens SET last_used_at = ? WHERE id = ?"), nowStr, rec.ID)
+	rec.LastUsedAt = nowStr
+	return domain.WithTenant(p, tenantID), rec, nil
+}
+
+// CreateToken issues a new API token and inserts it into api_tokens.
+// Requires api_tokens.tenant_id and api_tokens.revoked_at columns when TenantColumn is enabled.
+func (g *TokenGuard) CreateToken(ctx context.Context, tenantID, userID, name string, scopes []string, expiresAt time.Time) (TokenRecord, IssuedToken, error) {
+	issued, err := IssueToken()
+	if err != nil {
+		return TokenRecord{}, IssuedToken{}, err
+	}
+	if len(scopes) == 0 {
+		scopes = append([]string(nil), DefaultTokenScopes...)
+	}
+	scJSON, err := json.Marshal(scopes)
+	if err != nil {
+		return TokenRecord{}, IssuedToken{}, err
+	}
+	id := NewULID()
+	created := g.opts.Now().UTC().Format(time.RFC3339Nano)
+	var expStr any
+	var expOut string
+	if !expiresAt.IsZero() {
+		expOut = expiresAt.UTC().Format(time.RFC3339Nano)
+		expStr = expOut
+	}
+	var uid any
+	if userID != "" {
+		uid = userID
+	}
+	if g.opts.TenantColumn {
+		var tid any
+		if tenantID != "" {
+			tid = tenantID
+		}
+		_, err = g.db.ExecContext(ctx, g.bind(`INSERT INTO api_tokens (id, name, token_hash, scopes, user_id, tenant_id, expires_at, created_at)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?)`), id, name, issued.Hash, string(scJSON), uid, tid, expStr, created)
+	} else {
+		_, err = g.db.ExecContext(ctx, g.bind(`INSERT INTO api_tokens (id, name, token_hash, scopes, user_id, expires_at, created_at)
+			VALUES (?, ?, ?, ?, ?, ?, ?)`), id, name, issued.Hash, string(scJSON), uid, expStr, created)
+	}
+	if err != nil {
+		return TokenRecord{}, IssuedToken{}, err
+	}
+	rec := TokenRecord{
+		ID:        id,
+		Name:      name,
+		UserID:    userID,
+		Scopes:    append([]string(nil), scopes...),
+		ExpiresAt: expOut,
+		CreatedAt: created,
+		TenantID:  tenantID,
+	}
+	return rec, issued, nil
+}
+
+// ListTokens returns all tokens for tenantID (or all tokens when TenantColumn is false), newest first.
+func (g *TokenGuard) ListTokens(ctx context.Context, tenantID string) ([]TokenRecord, error) {
+	cols := "id, name, scopes, user_id, expires_at, last_used_at, created_at"
+	if g.opts.TenantColumn {
+		cols += ", tenant_id"
+	}
+	if g.opts.RevokedColumn {
+		cols += ", revoked_at"
+	}
+	query := "SELECT " + cols + " FROM api_tokens"
+	var args []any
+	if g.opts.TenantColumn {
+		if tenantID == "" {
+			query += " WHERE (tenant_id IS NULL OR tenant_id = '')"
+		} else {
+			query += " WHERE tenant_id = ?"
+			args = append(args, tenantID)
+		}
+	}
+	query += " ORDER BY created_at DESC, id DESC"
+	rows, err := g.db.QueryContext(ctx, g.bind(query), args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []TokenRecord{}
+	for rows.Next() {
+		var (
+			rec      TokenRecord
+			scopes   string
+			userID   sql.NullString
+			expires  sql.NullString
+			lastUsed sql.NullString
+			created  sql.NullString
+			tenant   sql.NullString
+			revoked  sql.NullString
+		)
+		dest := []any{&rec.ID, &rec.Name, &scopes, &userID, &expires, &lastUsed, &created}
+		if g.opts.TenantColumn {
+			dest = append(dest, &tenant)
+		}
+		if g.opts.RevokedColumn {
+			dest = append(dest, &revoked)
+		}
+		if err := rows.Scan(dest...); err != nil {
+			return nil, err
+		}
+		rec.UserID = userID.String
+		rec.ExpiresAt = expires.String
+		rec.LastUsedAt = lastUsed.String
+		rec.CreatedAt = created.String
+		rec.TenantID = tenant.String
+		rec.RevokedAt = revoked.String
+		rec.Scopes = ParseScopes(scopes)
+		out = append(out, rec)
+	}
+	return out, rows.Err()
+}
+
+// RevokeToken marks a token revoked (when RevokedColumn is true) or deletes it.
+func (g *TokenGuard) RevokeToken(ctx context.Context, tenantID, id string) error {
+	var res sql.Result
+	var err error
+	if g.opts.RevokedColumn {
+		revAt := g.opts.Now().UTC().Format(time.RFC3339Nano)
+		if g.opts.TenantColumn {
+			if tenantID == "" {
+				res, err = g.db.ExecContext(ctx, g.bind("UPDATE api_tokens SET revoked_at = ? WHERE id = ? AND (tenant_id IS NULL OR tenant_id = '') AND revoked_at IS NULL"), revAt, id)
+			} else {
+				res, err = g.db.ExecContext(ctx, g.bind("UPDATE api_tokens SET revoked_at = ? WHERE id = ? AND tenant_id = ? AND revoked_at IS NULL"), revAt, id, tenantID)
+			}
+		} else {
+			res, err = g.db.ExecContext(ctx, g.bind("UPDATE api_tokens SET revoked_at = ? WHERE id = ? AND revoked_at IS NULL"), revAt, id)
+		}
+	} else {
+		if g.opts.TenantColumn {
+			res, err = g.db.ExecContext(ctx, g.bind("DELETE FROM api_tokens WHERE id = ? AND tenant_id = ?"), id, tenantID)
+		} else {
+			res, err = g.db.ExecContext(ctx, g.bind("DELETE FROM api_tokens WHERE id = ?"), id)
+		}
+	}
+	if err != nil {
+		return err
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return ErrTokenNotFound
+	}
+	return nil
 }
