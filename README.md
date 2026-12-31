@@ -7,7 +7,7 @@ Thin authentication layer for the fastygo stack (`fastygo/server`, `fastygo/core
 have: an `auth.Users` provider over the Entity v3 system table `users`, a bearer-token guard for REST and MCP, account
 lifecycle (export, erase, audit) and contract tests.
 
-Status: A1 implemented. See [ADR-0001](docs/adr/ADR-0001-delegate-to-laravel-go.md). Pinned to `go.laravel.com v0.7.0`
+Status: A1 and A2 implemented. See [ADR-0001](docs/adr/ADR-0001-delegate-to-laravel-go.md). Pinned to `go.laravel.com v0.7.0`
 until the stable `v1.0.0`; no tags before that.
 
 ## A1 contents
@@ -19,7 +19,8 @@ until the stable `v1.0.0`; no tags before that.
 - `Users.SeedDevAdmin`: dev user `admin` / `admin@123`, only with `FASTYGO_AUTH_DEV_SEED=1` and never in production.
 - `SessionBridge` and `RequirePasswordConfirmed`: password confirmation checks inside a plain `http.Handler`.
 - Not stored yet: email verification and two-factor credentials (no columns in Entity v3; see ADR).
-- A2 (token guard) is not started.
+- A2: `TokenGuard` implements `httpapi.Authenticator` over `api_tokens` (lookup by SHA-256 `token_hash`),
+  `IssueToken` returns a 256-bit `fgk_` token once with its hash and display prefix. See ADR-0001, section A2.
 
 ```sh
 go vet ./...

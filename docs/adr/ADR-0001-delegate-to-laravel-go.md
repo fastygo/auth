@@ -69,8 +69,8 @@ remember_token TEXT NULL`, the shape of `2027_01_01_000000_add_remember_token_to
 | `sessions` | `id`, `user_id` nullable, `ip_address`, `user_agent`, `payload`, `last_activity` | same names; `user_id TEXT NULL` | match, no change. Verified: sign-in writes `sessions.user_id` = user ULID on SQLite and PostgreSQL |
 | `users` password | `auth.ModelUsers` writes column `password` | `password_hash` | custom `Users` provider over `database/sql`; `ModelUsers` is not used |
 | `users` remember | `remember_token` | added by 07dd89f as `TEXT NULL` | `UpdateRememberToken` stores hex SHA-256 of the token (see below) |
-| `users` email verification | `email_verified_at` | absent | not added here. `User.HasVerifiedEmail` is always false, `MarkEmailAsVerified` returns `ErrEmailVerificationNotStored`. Do not use `auth.RequireVerifiedEmail` until smarty-cab/entity decides on the column |
-| `users` two-factor | `two_factor` (encrypted `auth.TwoFactorCredentials`) | absent | not added here. `TwoFactorCredentials` is always nil, `UpdateTwoFactor` returns `ErrTwoFactorNotStored`. Where 2FA credentials live (column or a separate table, as Tungsten's own `admin_two_factor`) is a decision for smarty-cab/entity |
+| `users` email verification | `email_verified_at` | absent | not added here. `User.HasVerifiedEmail` is always false, `MarkEmailAsVerified` returns `ErrEmailVerificationNotStored`. Do not use `auth.RequireVerifiedEmail` until fastygo/entity decides on the column |
+| `users` two-factor | `two_factor` (encrypted `auth.TwoFactorCredentials`) | absent | not added here. `TwoFactorCredentials` is always nil, `UpdateTwoFactor` returns `ErrTwoFactorNotStored`. Where 2FA credentials live (column or a separate table, as Tungsten's own `admin_two_factor`) is a decision for fastygo/entity |
 | `users` login | login by `email` | `email`, `name` | `FindForLogin` matches `email`, then `name`, so the dev login `admin` works |
 | `users` tenant | none | no tenant column | `Users.TenantOf` hook lets the host fill `User.TenantID`; `User.Identity` returns `Identity{UserID, TenantID, Roles}` from `role` |
 
@@ -171,5 +171,97 @@ SHA-256 of the whole token; compare with `subtle.ConstantTimeCompare`; the displ
 only for the UI and is not used for lookup. No schema change. The earlier `<id>.<secret>` format is cancelled.
 `pii.read` is granted only explicitly, never in default scopes; dataset scopes follow `fastygo/core`
 `meta/mcp_keys.go`. `api_tokens` has no tenant, prefix, revoked or dataset column, so tenant binding and
-revocation for keys need a decision in smarty-cab/entity («не проверено»). If `fastygo/auth` pins
+revocation for keys need a decision in fastygo/entity («не проверено»). If `fastygo/auth` pins
 `fastygo/server`, pin c79e776 or later.
+
+## A2: token guard (2027-01-01)
+
+Status: A2 implemented in `tokenguard.go`. Sources read: `fastygo/server` d07f6b0 (contains c79e776 and the
+ADR-0026 port), `fastygo/core` `panel/mcp_keys.go`, `panel/mcp.go`, `meta/mcp_keys.go`, and the
+`fastygo/laravel-starter` migration `2026_12_19_000000_create_system_tables` plus `internal/tokens/tokens.go`.
+The system tables `users`, `sessions` and `api_tokens` are defined by the starter migrations (mirrored 1:1 in
+`fastyrusty/starter`), not by Entity. Entity references now point to `fastygo/entity` (fork of smarty-cab/entity).
+
+### Package
+
+The guard lives in the root package `github.com/fastygo/auth` and imports `github.com/fastygo/server/pkg/domain`
+and `pkg/httpapi`. `fastygo/server` has no dependency on `go.laravel.com` or `fastygo/auth`, so there is no cycle,
+and its dependencies (pgx, modernc sqlite, mysql driver) were already test dependencies of A1. No subpackage.
+Pinned: `github.com/fastygo/server v0.0.0-20261231223401-d07f6b0b70d7` (d07f6b0).
+
+```go
+func NewTokenGuard(db *sql.DB, dialect Dialect, users *Users, opts TokenGuardOptions) *TokenGuard
+func (g *TokenGuard) Authenticate(r *http.Request) (domain.Principal, error) // httpapi.Authenticator
+func IssueToken() (IssuedToken, error) // Raw (shown once), Hash, DisplayPrefix
+```
+
+### Keys
+
+- `IssueToken` draws 32 bytes from `crypto/rand`; the raw token is `fgk_` + 64 lowercase hex characters.
+- `api_tokens.token_hash` = lowercase hex SHA-256 of the whole raw token, the same as laravel-starter `HashToken`.
+- Lookup is `WHERE token_hash = ?` on the unique column. The stored hash is then compared with the computed hash
+  by `subtle.ConstantTimeCompare`. There is no prefix column and no lookup by prefix.
+- `DisplayPrefix` = `fgk_` + the first 8 characters after `fgk_`, for UI lists only.
+- The raw token is returned once by `IssueToken`, never stored and never logged. `IssueToken` writes nothing;
+  the caller inserts `Hash`.
+
+### Request handling
+
+Only the `Authorization` header is read; the body is not touched. No header, another scheme or an empty token
+gives `domain.ErrUnauthenticated`. Unknown hash, revoked or expired token gives `domain.ErrInvalidCredentials`.
+The guard itself does not return `domain.ErrForbidden`: dataset and capability denials are answered by
+`fastygo/server` through `domain.CanOn`. On success `last_used_at` is set to the current UTC time in the
+laravel-starter format `2006-01-02T15:04:05Z`; a failure of that update does not fail authentication.
+
+### Scopes
+
+`api_tokens.scopes` is read as a comma-separated list (laravel-starter format) or a JSON array (core `mcp_keys`).
+An empty value means `records.read`, the default core uses when a key is created without scopes.
+
+Core semantics (`panel/mcp_keys.go`, `panel/mcp.go`, `panel/tenant_strict.go`): the valid scopes are
+`records.read`, `records.write`, `pii.read`, `modules.call`. `records.list` and `records.query` need
+`records.read`, `records.create` needs `records.write`, other tools need `modules.call` or `records.write`.
+`pii.read` is granted only explicitly and only if the owner's role may read PII. Core keys have no per-dataset
+scope: dataset limits come from the tenant's dataset list (`allowedDatasets`).
+
+Mapping to `fastygo/server` capabilities through `domain.NewScopedPrincipal`:
+
+| Scope | Capabilities |
+| --- | --- |
+| `records.read` | `schema.read`, `records.read` (role read) |
+| `records.write` | role write: adds `records.write`, `actions.execute`, `mutation.intake` |
+| `modules.call` without `records.write` | `actions.execute` only |
+| `pii.read` | `pii.read`, only when listed |
+| `dataset:<id>` | limits all grants to that dataset; without it grants cover `*` |
+
+`dataset:<id>` is a syntax of `fastygo/auth`, not of core. Unknown scopes grant nothing. The principal ID is the
+`api_tokens.id`. The check that the owner's role may grant `pii.read` is not done by the guard («не проверено»
+whether hosts need it); it belongs to key creation.
+
+### Tenant, expiry, revocation
+
+Current `api_tokens`: `id`, `name`, `token_hash` unique, `scopes`, `user_id`, `last_used_at`, `expires_at`,
+`created_at`, all TEXT, nullable: `user_id`, `last_used_at`, `expires_at`.
+
+- Expiry: `expires_at` exists. A non-empty value in the past, or one that cannot be parsed, rejects the token.
+- Tenant: no column. `TokenGuardOptions.TenantOf(ctx, TokenRecord)` resolves it, like `Users.TenantOf`; the result
+  goes through `domain.WithTenant`. With `TenantColumn: true` the guard reads `api_tokens.tenant_id` instead.
+- Revocation: no column. Revoking today means deleting the row, as laravel-starter `DeleteToken` does. With
+  `RevokedColumn: true` the guard rejects rows whose `revoked_at` is not NULL.
+
+Proposed optional columns, open for the owners of the starter migrations (not added by fastygo/auth):
+
+| Column | SQLite | PostgreSQL | NULL | Index |
+| --- | --- | --- | --- | --- |
+| `api_tokens.tenant_id` | `TEXT` | `TEXT` | NULL | `CREATE INDEX api_tokens_tenant_id_index ON api_tokens (tenant_id)` |
+| `api_tokens.revoked_at` | `TEXT` | `TEXT` | NULL | none |
+
+TEXT matches the other timestamp columns of the starter tables (`created_at TEXT`). Tests cover the current
+schema (tenant through the hook) and the proposed schema (tenant and revocation from columns), on SQLite and
+PostgreSQL.
+
+### Integration
+
+`TestTokenGuardHTTPIntegration` builds `httpapi.NewHandler(svc, cfg, httpapi.WithAuthenticator(g))` with the
+in-memory store: no token and an unknown token give 401, a configured static bearer token gives 401 (no fallback),
+a read token reads its dataset (200) and gets 403 on another dataset and on POST, a write token creates (201).
