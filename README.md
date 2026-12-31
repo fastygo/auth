@@ -4,8 +4,24 @@ Thin authentication layer for the fastygo stack (`fastygo/server`, `fastygo/core
 [Laravel Go](https://github.com/laravel/go-framework) (`go.laravel.com`).
 
 **Main rule: never duplicate what Laravel Go already provides.** This module only adds the glue the framework does not
-have: a `auth.Users` provider over the `fastygo/server` store, a bearer-token guard for REST and MCP, account lifecycle
-(export, erase, audit) and contract tests.
+have: an `auth.Users` provider over the Entity v3 system table `users`, a bearer-token guard for REST and MCP, account
+lifecycle (export, erase, audit) and contract tests.
 
-Status: planning. See [ADR-0001](docs/adr/ADR-0001-delegate-to-laravel-go.md). Pinned to `go.laravel.com v0.7.0`
+Status: A1 implemented. See [ADR-0001](docs/adr/ADR-0001-delegate-to-laravel-go.md). Pinned to `go.laravel.com v0.7.0`
 until the stable `v1.0.0`; no tags before that.
+
+## A1 contents
+
+- `User` and `Users`: `auth.Users[User]`, `auth.EmailVerifier[User]`, `auth.TwoFactorUpdater[User]` over the Entity v3
+  `users` table (SQLite, PostgreSQL). `remember_token` stores the SHA-256 of the remember token; `RememberHash`
+  middleware makes the framework comparison work.
+- `User.Identity`: user id, tenant and roles for a later `domain.Principal`.
+- `Users.SeedDevAdmin`: dev user `admin` / `admin@123`, only with `FASTYGO_AUTH_DEV_SEED=1` and never in production.
+- `SessionBridge` and `RequirePasswordConfirmed`: password confirmation checks inside a plain `http.Handler`.
+- Not stored yet: email verification and two-factor credentials (no columns in Entity v3; see ADR).
+- A2 (token guard) is not started.
+
+```sh
+go vet ./...
+go test -race ./...                       # set TEST_POSTGRES_URL to include PostgreSQL
+```
