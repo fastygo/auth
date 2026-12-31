@@ -10,7 +10,6 @@ import (
 	"testing"
 
 	"github.com/jackc/pgx/v5/stdlib"
-	lgauth "go.laravel.com/auth"
 	"go.laravel.com/hash"
 	_ "modernc.org/sqlite"
 )
@@ -51,6 +50,9 @@ func stores(t *testing.T) []store {
 		}
 		if _, err := s.db.Exec(RememberTokenDDL); err != nil {
 			t.Fatalf("%s: add remember_token: %v", s.name, err)
+		}
+		if _, err := s.db.Exec(AuthColumnsDDL); err != nil {
+			t.Fatalf("%s: add auth columns: %v", s.name, err)
 		}
 	}
 	return out
@@ -159,14 +161,32 @@ func TestProviderContract(t *testing.T) {
 				t.Fatalf("stale write overwrote remember token: %q", cur.AuthRememberToken())
 			}
 
-			if err := p.MarkEmailAsVerified(ctx, got); !errors.Is(err, ErrEmailVerificationNotStored) {
+			if got.HasVerifiedEmail() || got.TwoFactorCredentials() != nil || got.TwoFactorAccount() != got.Email || got.EmailForVerification() != got.Email {
+				t.Fatal("initial verification/2FA accessors")
+			}
+			if err := p.MarkEmailAsVerified(ctx, got); err != nil {
 				t.Fatalf("MarkEmailAsVerified = %v", err)
 			}
-			if _, err := p.UpdateTwoFactor(ctx, got, lgauth.TwoFactorUpdate{}); !errors.Is(err, ErrTwoFactorNotStored) {
-				t.Fatalf("UpdateTwoFactor = %v", err)
+			if !got.HasVerifiedEmail() {
+				t.Fatal("expected HasVerifiedEmail true after MarkEmailAsVerified")
 			}
-			if got.HasVerifiedEmail() || got.TwoFactorCredentials() != nil || got.TwoFactorAccount() != got.Email || got.EmailForVerification() != got.Email {
-				t.Fatal("verification/2FA accessors")
+			if reloaded, err := p.Find(ctx, u.ID); err != nil || !reloaded.HasVerifiedEmail() {
+				t.Fatalf("reloaded HasVerifiedEmail = %v, %v", reloaded, err)
+			}
+			if err := p.UpdateEmail(ctx, got, "ann2@example.com"); err != nil {
+				t.Fatalf("UpdateEmail = %v", err)
+			}
+			if got.Email != "ann2@example.com" || got.HasVerifiedEmail() {
+				t.Fatalf("UpdateEmail did not update email or clear verification: %+v", got)
+			}
+			// CreateUser & UpsertUser
+			created, err := p.CreateUser(ctx, "bob@example.com", "Bob", "editor", "bob-pass-123")
+			if err != nil || created == nil || !hash.Check("bob-pass-123", created.AuthPassword()) || created.Role != "editor" {
+				t.Fatalf("CreateUser = %+v, %v", created, err)
+			}
+			upserted, err := p.UpsertUser(ctx, "bob@example.com", "Robert", "admin", "bob-pass-456")
+			if err != nil || upserted.ID != created.ID || upserted.Role != "admin" || !hash.Check("bob-pass-456", upserted.AuthPassword()) {
+				t.Fatalf("UpsertUser = %+v, %v", upserted, err)
 			}
 
 			p.TenantOf = func(context.Context, *User) (string, error) { return "acme", nil }

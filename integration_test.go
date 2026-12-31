@@ -2,7 +2,11 @@ package auth_test
 
 import (
 	"context"
+	"crypto/hmac"
+	"crypto/sha1"
 	"database/sql"
+	"encoding/base32"
+	"encoding/binary"
 	"errors"
 	"fmt"
 	"io"
@@ -71,10 +75,7 @@ func prepare(t *testing.T, tg target) *sql.DB {
 			t.Fatal(err)
 		}
 	}
-	if _, err := raw.Exec(auth.SystemTablesDDL); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := raw.Exec(auth.RememberTokenDDL); err != nil {
+	if err := auth.EnsureSystemTables(context.Background(), raw, tg.dialect); err != nil {
 		t.Fatal(err)
 	}
 	created, err := auth.NewUsers(raw, tg.dialect).SeedDevAdmin(context.Background(), func(k string) string {
@@ -256,4 +257,174 @@ func TestIntegrationLaravelGo(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestIntegrationTwoFactorAndBufferedHandler(t *testing.T) {
+	for _, tg := range targets(t) {
+		t.Run(tg.name, func(t *testing.T) {
+			raw := prepare(t, tg)
+			users := auth.NewUsers(raw, tg.dialect)
+			var lastCode string
+			var recoveryCodes []string
+
+			mux := http.NewServeMux()
+			mux.HandleFunc("POST /panel/login", func(w http.ResponseWriter, r *http.Request) {
+				wr := auth.WebRequest(r.Context())
+				err := lgauth.Attempt(wr, r.FormValue("login"), r.FormValue("password"), r.FormValue("remember") == "1")
+				if errors.Is(err, lgauth.ErrTwoFactorRequired) {
+					w.WriteHeader(http.StatusAccepted)
+					fmt.Fprint(w, "2fa")
+					return
+				}
+				if err != nil {
+					w.WriteHeader(http.StatusUnauthorized)
+					fmt.Fprint(w, err)
+					return
+				}
+				fmt.Fprint(w, "ok")
+			})
+			mux.HandleFunc("POST /panel/2fa/enable", func(w http.ResponseWriter, r *http.Request) {
+				wr := auth.WebRequest(r.Context())
+				if err := lgauth.EnableTwoFactor(wr); err != nil {
+					w.WriteHeader(http.StatusInternalServerError)
+					fmt.Fprint(w, err)
+					return
+				}
+				setup, err := lgauth.PendingTwoFactorSetup(wr)
+				if err != nil || setup == nil {
+					w.WriteHeader(http.StatusInternalServerError)
+					fmt.Fprintf(w, "setup: %v", err)
+					return
+				}
+				fmt.Fprint(w, setup.Secret())
+			})
+			mux.HandleFunc("POST /panel/2fa/confirm", func(w http.ResponseWriter, r *http.Request) {
+				wr := auth.WebRequest(r.Context())
+				if err := lgauth.ConfirmTwoFactor(wr, r.FormValue("code")); err != nil {
+					w.WriteHeader(http.StatusUnprocessableEntity)
+					fmt.Fprint(w, err)
+					return
+				}
+				u := lgauth.User[auth.User](r.Context())
+				fresh, _ := users.Find(r.Context(), u.ID)
+				recoveryCodes = fresh.TwoFactorCredentials().RecoveryCodes()
+				lastCode = fresh.TwoFactorCredentials().CurrentCode(r.Context())
+				fmt.Fprintf(w, "codes:%d", len(recoveryCodes))
+			})
+			mux.HandleFunc("POST /panel/2fa/challenge", func(w http.ResponseWriter, r *http.Request) {
+				wr := auth.WebRequest(r.Context())
+				if err := lgauth.CompleteTwoFactorChallenge(wr, r.FormValue("code")); err != nil {
+					w.WriteHeader(http.StatusUnprocessableEntity)
+					fmt.Fprint(w, err)
+					return
+				}
+				fmt.Fprint(w, "challenged")
+			})
+			mux.HandleFunc("POST /panel/2fa/disable", func(w http.ResponseWriter, r *http.Request) {
+				wr := auth.WebRequest(r.Context())
+				if err := lgauth.DisableTwoFactor(wr); err != nil {
+					w.WriteHeader(http.StatusInternalServerError)
+					fmt.Fprint(w, err)
+					return
+				}
+				fmt.Fprint(w, "disabled")
+			})
+			mux.HandleFunc("POST /panel/logout", func(w http.ResponseWriter, r *http.Request) {
+				wr := auth.WebRequest(r.Context())
+				_ = lgauth.Logout(wr)
+				fmt.Fprint(w, "bye")
+			})
+			mux.HandleFunc("GET /panel/me", func(w http.ResponseWriter, r *http.Request) {
+				u := lgauth.User[auth.User](r.Context())
+				if u == nil {
+					fmt.Fprint(w, "guest")
+					return
+				}
+				fmt.Fprintf(w, "user:%s:2fa=%v", u.Name, u.TwoFactorCredentials() != nil)
+			})
+
+			opts := laravel.Options{
+				Drivers: []db.Driver{sqlite.Driver, postgres.Driver},
+				Users:   []laravel.UserProvider{laravel.Users[auth.User](users)},
+				Configure: func(cfg *config.Config, _ *config.Env) {
+					cfg.Database.Default = ""
+					cfg.Database.URL = tg.url
+				},
+				Middleware: func(m *laravel.Middleware, _ *config.Config) {
+					m.Web = append(m.Web, auth.RememberHash{}, lgauth.Session[auth.User]{})
+				},
+				Routes: laravel.Routes{
+					Web: func(route *routing.Router, _ *config.Config) {
+						route.Get("/two-factor-challenge", func(r *web.Request) *web.Response { return web.Text("challenge") }).Name("two-factor.challenge")
+						route.Any("/panel/{path...}", auth.BufferedHandler(mux)).Limits(web.Limits{Body: web.NoLimit})
+					},
+				},
+			}
+			c := laraveltest.New(t, opts, laraveltest.Env(map[string]string{
+				"SESSION_DRIVER": "database",
+				"DATABASE_URL":   tg.url,
+			}))
+
+			// 1. Login via BufferedHandler with remember=1
+			c.Post("/panel/login", url.Values{"login": {"admin"}, "password": {auth.DevAdminPassword}, "remember": {"1"}}).AssertOK()
+			if got := c.Get("/panel/me").AssertOK(); got.Body != "user:admin:2fa=false" {
+				t.Fatalf("me = %q", got.Body)
+			}
+			if _, ok := c.Cookie("remember_web"); !ok {
+				t.Fatal("BufferedHandler did not emit remember_web cookie")
+			}
+
+			// 2. Enable 2FA -> get TOTP secret -> compute valid code -> confirm
+			secret := c.Post("/panel/2fa/enable", nil).AssertOK().Body
+			if len(secret) < 16 {
+				t.Fatalf("unexpected secret %q", secret)
+			}
+			// Generate current TOTP using Go standard HMAC-SHA1? Or via lgauth? Wait: let's compute RFC 6238 TOTP in test helper or use ConfirmTwoFactor!
+			// Let's test via a tiny RFC 6238 helper right below.
+			code := testTOTP(t, secret, time.Now())
+			if got := c.Post("/panel/2fa/confirm", url.Values{"code": {code}}).AssertOK(); got.Body != "codes:8" {
+				t.Fatalf("confirm = %q", got.Body)
+			}
+			if got := c.Get("/panel/me").AssertOK(); got.Body != "user:admin:2fa=true" {
+				t.Fatalf("me after 2fa = %q", got.Body)
+			}
+
+			// 3. Logout and sign back in -> must trigger 2FA challenge (202)
+			c.Post("/panel/logout", nil).AssertOK()
+			c.Post("/panel/login", url.Values{"login": {"admin"}, "password": {auth.DevAdminPassword}}).AssertStatus(http.StatusAccepted)
+			if got := c.Get("/panel/me").AssertOK(); got.Body != "guest" {
+				t.Fatalf("before 2fa challenge me = %q", got.Body)
+			}
+
+			// 4. Complete challenge with recovery code
+			c.Post("/panel/2fa/challenge", url.Values{"code": {recoveryCodes[0]}}).AssertOK()
+			if got := c.Get("/panel/me").AssertOK(); got.Body != "user:admin:2fa=true" {
+				t.Fatalf("after recovery code me = %q", got.Body)
+			}
+			_ = lastCode
+
+			// 5. Disable 2FA
+			c.Post("/panel/2fa/disable", nil).AssertOK()
+			if got := c.Get("/panel/me").AssertOK(); got.Body != "user:admin:2fa=false" {
+				t.Fatalf("after disable me = %q", got.Body)
+			}
+		})
+	}
+}
+
+func testTOTP(t *testing.T, secret string, at time.Time) string {
+	t.Helper()
+	key, err := base32.StdEncoding.WithPadding(base32.NoPadding).DecodeString(strings.ToUpper(strings.TrimSpace(secret)))
+	if err != nil {
+		t.Fatalf("decode base32 secret: %v", err)
+	}
+	step := uint64(at.Unix() / 30)
+	var buf [8]byte
+	binary.BigEndian.PutUint64(buf[:], step)
+	mac := hmac.New(sha1.New, key)
+	mac.Write(buf[:])
+	sum := mac.Sum(nil)
+	off := sum[len(sum)-1] & 0x0f
+	code := (uint32(sum[off]&0x7f)<<24 | uint32(sum[off+1])<<16 | uint32(sum[off+2])<<8 | uint32(sum[off+3])) % 1000000
+	return fmt.Sprintf("%06d", code)
 }
