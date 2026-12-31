@@ -265,3 +265,64 @@ PostgreSQL.
 `TestTokenGuardHTTPIntegration` builds `httpapi.NewHandler(svc, cfg, httpapi.WithAuthenticator(g))` with the
 in-memory store: no token and an unknown token give 401, a configured static bearer token gives 401 (no fallback),
 a read token reads its dataset (200) and gets 403 on another dataset and on POST, a write token creates (201).
+
+## A6: config schema (2027-01-01)
+
+`schema/auth.config.schema.json` (JSON Schema 2020-12, `$id`
+`https://github.com/fastygo/auth/blob/main/schema/auth.config.schema.json`) and package `config` describe one
+`auth.config.json` shared by the AdminitY auth builder and the future CLI. Export and the CLI are not part of A6.
+`config.Marshal` writes a fixed key order (struct order), 2-space indent, LF and a final newline, so both shells
+produce byte-identical files. `config.Load` requires `version`, rejects unknown keys, nulls and non-integer numbers,
+fills missing keys with `Defaults()` and validates. Validation is hand-written; no JSON Schema library is added.
+
+The schema `version` is `1`. New Laravel Go features can be added under a later version without breaking existing files.
+
+### Scope of the base configuration
+
+The base auth in fastygo/auth covers only what Laravel Go has now or will add (tracked against `v1.0.0`, expected
+around 2027-01-05). Magic link, passkeys and running our own OIDC provider are a separate implementation on Stalwart
+(Authfly) and are outside the scope of fastygo/auth. They are not listed as unsupported features of the framework.
+
+Social login is part of the base configuration because Laravel Go `v0.7.0` ships `auth/social`: built-in Google,
+GitHub and Microsoft, plus custom OAuth2/OpenID Connect providers. A social login maps to the starter `users` columns
+`provider` (`TEXT DEFAULT 'local'`) and `external_id` (`TEXT NULL UNIQUE`), verified in
+`fastygo/laravel-starter` migration `2026_12_19_000000_create_system_tables`. The callback that writes them is not
+implemented in fastygo/auth yet.
+
+### Custom providers and the Authfly preset
+
+Verified in `go.laravel.com v0.7.0`: there is no OpenID Connect discovery. A custom provider is
+`social.OAuth2{AuthorizeURL, TokenURL, Scopes, ClientID, ClientSecret, RedirectURI, User}`, registered in
+`laravel.Options.SocialProviders` or with `laravel.Registrar.SocialProvider`. `RedirectURI` defaults to
+`/auth/{provider}/callback`. The profile comes from the `User` function; for an OpenID Connect provider that is
+`social.UserInfo(<userinfo URL>)`, which reads `sub`, `email`, `email_verified`, `name`, `preferred_username` and
+`picture`.
+
+So an `oidc` entry in `social.providers` stores explicit `authorizeUrl`, `tokenUrl` and `userinfoUrl`, plus `scopes`,
+`clientIdEnv`, `clientSecretEnv`, `redirectUrl` and an optional `issuer`. `issuer` is documentation only; the framework
+does not read it. Client id and secret appear only as environment variable names, never as values.
+`examples/authfly.auth.config.json` is the Authfly preset: name `authfly`, endpoints `<issuer>/oauth/authorize`,
+`<issuer>/auth/token`, `<issuer>/auth/userinfo`, taken from `PathAuthorize`, `PathToken` and `PathUserinfo` in
+`authfly/cli` `server/idp/provider.go`. The issuer host in the example is a placeholder. fastygo/auth does not
+implement an OIDC provider.
+
+Security note: for custom providers Laravel Go `v0.7.0` does not verify the ID token (the audience and issuer checks
+exist only for the built-in Google and Microsoft flows). Trust rests on TLS to the token and userinfo endpoints and on
+the userinfo response. The end-to-end Authfly login through `social.OAuth2` is not tested: не проверено.
+
+Open items:
+
+- Read `authorizeUrl`, `tokenUrl` and `userinfoUrl` once from `<issuer>/.well-known/openid-configuration` when the
+  config is built, instead of typing them. Not runtime discovery.
+- Decide whether ID token verification is needed for custom providers, and where it would live.
+
+### Why TokenGuard is not a duplicate of framework tokens
+
+Laravel Go `v0.7.0` has its own personal access tokens (`auth/tokens.go`, `auth/bearer.go`, `auth/scopes.go`). They are
+built on integer ids: `CreateTokensTable` creates `personal_access_tokens` "for users with integer IDs", `user_id` is a
+`ForeignID`, the token id is `int64`, and the bearer value encodes that integer id. fastygo/auth uses ULID user ids and
+the starter table `api_tokens`, looked up by `token_hash`. `TokenGuard` exists for that reason and does not duplicate
+the framework feature.
+
+- [ ] Check at Laravel Go `v1.0.0` whether personal access tokens support string user ids. If they do, revisit
+      `TokenGuard` against the framework tokens before adding more token features.

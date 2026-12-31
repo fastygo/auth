@@ -26,3 +26,14 @@ until the stable `v1.0.0`; no tags before that.
 go vet ./...
 go test -race ./...                       # set TEST_POSTGRES_URL to include PostgreSQL
 ```
+
+## A6: auth.config.json
+
+- `schema/auth.config.schema.json`: JSON Schema 2020-12 for `auth.config.json`, `version` 1.
+- `config`: `Load`, `Validate`, `Defaults` and canonical `Marshal` (stable key order, LF, final newline).
+- `examples/adminity.auth.config.json`: AdminitY profile. `examples/authfly.auth.config.json`: Authfly as an external
+  OpenID Connect provider through Laravel Go `social.OAuth2`.
+
+Social login lists built-in providers (`google`, `github`, `microsoft`) and custom `oidc` providers with explicit
+`authorizeUrl`, `tokenUrl` and `userinfoUrl`, because Laravel Go v0.7.0 has no discovery. Credentials are environment
+variable names only. See ADR-0001, section A6.

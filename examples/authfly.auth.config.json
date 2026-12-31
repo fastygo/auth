@@ -1,0 +1,72 @@
+{
+  "version": 1,
+  "login": {
+    "identifier": "emailOrName"
+  },
+  "remember": {
+    "enabled": true,
+    "lifetimeDays": 400
+  },
+  "throttle": {
+    "loginPerMinute": 5,
+    "twoFactorPerMinute": 5
+  },
+  "passwordConfirmation": {
+    "withinMinutes": 180
+  },
+  "idleTimeout": {
+    "minutes": 0
+  },
+  "devSeed": {
+    "enabled": false
+  },
+  "twoFactor": {
+    "enabled": false
+  },
+  "emailVerification": {
+    "enabled": false,
+    "linkLifetimeMinutes": 60
+  },
+  "passwordReset": {
+    "enabled": false,
+    "linkLifetimeMinutes": 60
+  },
+  "apiTokens": {
+    "enabled": true,
+    "defaultScopes": [
+      "records.read"
+    ],
+    "defaultExpiryDays": 0,
+    "tenantColumn": false,
+    "revokedColumn": false
+  },
+  "session": {
+    "driver": "cookie",
+    "lifetimeMinutes": 120,
+    "expireOnClose": false
+  },
+  "hash": {
+    "driver": "bcrypt",
+    "rounds": 12
+  },
+  "social": {
+    "providers": [
+      {
+        "name": "authfly",
+        "kind": "oidc",
+        "clientIdEnv": "AUTHFLY_CLIENT_ID",
+        "clientSecretEnv": "AUTHFLY_CLIENT_SECRET",
+        "redirectUrl": "",
+        "scopes": [
+          "openid",
+          "email",
+          "profile"
+        ],
+        "issuer": "https://id.example.com",
+        "authorizeUrl": "https://id.example.com/oauth/authorize",
+        "tokenUrl": "https://id.example.com/auth/token",
+        "userinfoUrl": "https://id.example.com/auth/userinfo"
+      }
+    ]
+  }
+}
