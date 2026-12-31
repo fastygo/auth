@@ -237,7 +237,7 @@
     "social": {
       "type": "object",
       "additionalProperties": false,
-      "description": "Laravel Go auth/social login. The starter users table has provider and external_id columns for the provider name and provider user id (mapping not implemented in fastygo/auth yet).",
+      "description": "Laravel Go auth/social login. The starter users table has provider and external_id columns for the provider name and provider user id. Users.ResolveSocialUser writes this mapping.",
       "properties": {
         "providers": {
           "type": "array",
@@ -311,6 +311,11 @@
               }
             }
           }
+        },
+        "linkByVerifiedEmail": {
+          "type": "boolean",
+          "default": false,
+          "description": "Link a social login to an existing local account with the same email, only when the provider reports the email as verified."
         }
       }
     }

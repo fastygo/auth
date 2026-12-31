@@ -37,3 +37,15 @@ go test -race ./...                       # set TEST_POSTGRES_URL to include Pos
 Social login lists built-in providers (`google`, `github`, `microsoft`) and custom `oidc` providers with explicit
 `authorizeUrl`, `tokenUrl` and `userinfoUrl`, because Laravel Go v0.7.0 has no discovery. Credentials are environment
 variable names only. See ADR-0001, section A6.
+
+## A7: social login
+
+- `BuildSocialProviders(cfg.Social.Providers, nil)` reads client credentials from the environment variables named in
+  `auth.config.json` at runtime. Put `Custom()` into `laravel.Options.SocialProviders` (or call `Register`) and use
+  `ApplyBuiltin` for Google, GitHub and Microsoft.
+- In the redirect route return `providers.Redirect(r, provider)`.
+- In the callback route call `users.SocialLogin(r, providers, provider, auth.SocialLoginOptions{LinkByVerifiedEmail: cfg.Social.LinkByVerifiedEmail})`.
+  It validates the callback through Laravel Go, resolves the `users` row and signs the user in.
+  `users.ResolveSocialUser` does only the database part.
+- Linking by verified email is off by default (`social.linkByVerifiedEmail`). See ADR-0001, section A7, for errors and
+  the cases that are not verified.

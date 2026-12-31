@@ -50,6 +50,7 @@
     "rounds": 12
   },
   "social": {
-    "providers": []
+    "providers": [],
+    "linkByVerifiedEmail": false
   }
 }

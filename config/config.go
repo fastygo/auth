@@ -43,6 +43,10 @@ type Config struct {
 // social login.
 type Social struct {
 	Providers []SocialProvider `json:"providers"`
+	// LinkByVerifiedEmail allows linking a social profile to an existing local
+	// account with the same email, only if the provider verified that email.
+	// Disabled by default.
+	LinkByVerifiedEmail bool `json:"linkByVerifiedEmail"`
 }
 
 // SocialProvider is one Laravel Go auth/social login provider. Credentials are
@@ -227,10 +231,14 @@ func decodeSocial(raw json.RawMessage, dst *Social) error {
 	if err := json.Unmarshal(raw, &obj); err != nil || obj == nil {
 		return errors.New("config: social must be an object")
 	}
-	for k := range obj {
+	rest := make(map[string]json.RawMessage, len(obj))
+	for k, v := range obj {
 		if k != "providers" {
-			return fmt.Errorf("config: unknown key %q", "social."+k)
+			rest[k] = v
 		}
+	}
+	if err := decodeObject("social", rest, map[string]any{"linkByVerifiedEmail": &dst.LinkByVerifiedEmail}); err != nil {
+		return err
 	}
 	rawList, ok := obj["providers"]
 	if !ok {

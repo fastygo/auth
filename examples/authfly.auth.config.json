@@ -67,6 +67,7 @@
         "tokenUrl": "https://id.example.com/auth/token",
         "userinfoUrl": "https://id.example.com/auth/userinfo"
       }
-    ]
+    ],
+    "linkByVerifiedEmail": false
   }
 }

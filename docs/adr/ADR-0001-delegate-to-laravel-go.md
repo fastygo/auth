@@ -326,3 +326,65 @@ the framework feature.
 
 - [ ] Check at Laravel Go `v1.0.0` whether personal access tokens support string user ids. If they do, revisit
       `TokenGuard` against the framework tokens before adding more token features.
+
+## A7: social login callback (2027-01-01)
+
+Built on Laravel Go v0.7.0 `auth/social`. `social.RedirectWith` stores a random state and a PKCE verifier in the
+session. `social.UserWith` compares the callback state in constant time, consumes it, exchanges the code and returns a
+`*social.Profile` (`Provider`, `ID`, `Name`, `Nickname`, `Email`, `EmailVerified`, `Avatar`, `Token`, `Raw`).
+fastygo/auth reuses this flow and only maps the profile to the `users` table.
+
+### Providers
+
+`BuildSocialProviders(config.Social.Providers, env)` validates the list and keeps only the names of the environment
+variables. v0.7.0 has no constructors for the built-in providers: they are the constants `social.Google`,
+`social.GitHub` and `social.Microsoft`, configured with `config.OAuthClient`. The builder returns those clients through
+`Builtin` and `ApplyBuiltin` (framework `config.Social`), and per request through `Options`, so the framework's issuer
+and audience checks for Google and Microsoft still run. Built-in providers are not replaced with `social.OAuth2`.
+
+`oidc` entries become `social.OAuth2` with `social.UserInfo(userinfoUrl)`, for `laravel.Options.SocialProviders`
+(`Custom`) or `laravel.Registrar.SocialProvider` (`Register`). Credentials are read from the named environment
+variables when these values are requested and on every `Redirect` and callback; `SocialLogin` passes the current values
+as `social.Options.Client`. Only providers listed in the configuration are accepted by `SocialProviders.Redirect` and
+`Users.SocialLogin`. The name `local` is reserved.
+
+### Resolving a user
+
+1. Match `(provider, external_id)`. A returning user is found even if the provider now reports another email.
+2. If another row has the same `external_id`, return `ErrSocialDifferentProvider`. The starter declares
+   `external_id TEXT NULL UNIQUE` across all providers, which also lets two different providers collide on the same
+   subject. The value is stored as the provider returns it, without a prefix, to match the existing column.
+3. If the email matches an existing account (case-insensitive):
+   - another provider: `ErrSocialDifferentProvider`;
+   - the same provider with a different external id: `ErrSocialEmailTaken`;
+   - a `local` account with linking disabled (the default): `ErrSocialEmailTaken`;
+   - a `local` account with linking enabled and an email the provider did not verify: `ErrSocialEmailNotVerified`;
+   - a `local` account with linking enabled and a verified email: link it, setting `provider` and `external_id` and
+     keeping the existing password and role.
+4. Otherwise create a user with a ULID, role `editor` unless `DefaultRole` is set, and `password_hash` NULL. The starter
+   column is nullable and fastygo/auth already stores NULL for an account without a local password; the framework
+   rejects every password for such an account. `DisableRegistration` turns creation off.
+
+Linking is controlled by `SocialLoginOptions.LinkByVerifiedEmail`, which the host copies from the optional
+`auth.config.json` key `social.linkByVerifiedEmail` (default false, still schema version 1).
+
+A new user whose email the provider did not verify is created with `email_verified_at` NULL, so the host can require
+email verification. The callback never links an existing account through an unverified email.
+
+### Signing in
+
+`Users.SocialLogin` calls `auth.LoginWithTwoFactor`. Both `auth.Login` and `auth.LoginWithTwoFactor` regenerate the
+session on sign-in. `auth.Login` skips the two-factor check; `LoginWithTwoFactor` returns `auth.ErrTwoFactorRequired`
+for enrolled users, which keeps the second factor of an account linked from a local account. The ADR section A6 note
+that the callback mapping was not implemented is superseded by this section.
+
+### Notes and not verified
+
+- New users get the `editor` role by default, as in the starter, and an editor can enter the starter panel. A host that
+  does not want open registration should set `DisableRegistration` or another `DefaultRole`.
+- Email linking does not check whether the existing local account had verified its own email.
+- Tests cover SQLite and PostgreSQL and a local `httptest` OAuth2/userinfo server, with both registration methods.
+  A complete callback with real Google, GitHub or Microsoft accounts is not verified. The end-to-end Authfly login is
+  not verified. The two-factor branch of `SocialLogin` relies on the framework and is not separately verified by a
+  social login test. The custom-provider security note in A6 (no ID token verification) still applies.
+- Wiring into fastygo/core and AdminitY is left to the host.
