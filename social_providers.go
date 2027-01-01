@@ -4,7 +4,6 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
-	"net/url"
 	"os"
 	"regexp"
 	"slices"
@@ -22,16 +21,32 @@ import (
 type SocialProviders struct {
 	entries map[social.Provider]config.SocialProvider
 	env     func(string) string
+	options config.Options
+	indexes map[social.Provider]int
 }
 
 // BuildSocialProviders prepares config.Social.Providers. env looks up an
 // environment variable; nil means os.Getenv. It makes no network requests and
 // does not read credentials.
 func BuildSocialProviders(providers []config.SocialProvider, env func(string) string) (*SocialProviders, error) {
+	return BuildSocialProvidersWithOptions(providers, env, config.Options{})
+}
+
+// BuildSocialProvidersWithOptions prepares providers with host-controlled
+// validation options. Use the same options when validating the configuration.
+func BuildSocialProvidersWithOptions(providers []config.SocialProvider, env func(string) string, options config.Options) (*SocialProviders, error) {
+	if err := config.ValidateSocialOptions(options); err != nil {
+		return nil, fmt.Errorf("auth: %w", err)
+	}
 	if env == nil {
 		env = os.Getenv
 	}
-	s := &SocialProviders{entries: make(map[social.Provider]config.SocialProvider, len(providers)), env: env}
+	s := &SocialProviders{
+		entries: make(map[social.Provider]config.SocialProvider, len(providers)),
+		env:     env,
+		options: options,
+		indexes: make(map[social.Provider]int, len(providers)),
+	}
 	namePattern := regexp.MustCompile("^[a-z][a-z0-9_-]{0,63}$")
 	envPattern := regexp.MustCompile("^[A-Za-z_][A-Za-z0-9_]*$")
 	for i, p := range providers {
@@ -66,20 +81,19 @@ func BuildSocialProviders(providers []config.SocialProvider, env func(string) st
 			if builtin {
 				return nil, fmt.Errorf("auth: social provider %q is a builtin provider", p.Name)
 			}
-			for _, e := range []struct{ key, value string }{
-				{"authorizeUrl", p.AuthorizeURL}, {"tokenUrl", p.TokenURL}, {"userinfoUrl", p.UserinfoURL},
-			} {
-				u, err := url.Parse(e.value)
-				if err != nil || (u.Scheme != "https" && u.Scheme != "http") || u.Host == "" {
-					return nil, fmt.Errorf("auth: social provider %q: %s must be an absolute http(s) URL", p.Name, e.key)
-				}
+			if err := config.ValidateSocialEndpoints(i, p); err != nil {
+				return nil, fmt.Errorf("auth: %w", err)
 			}
 		default:
 			return nil, fmt.Errorf("auth: social provider %q: kind must be builtin or oidc", p.Name)
 		}
+		if err := config.ValidateSocialEnv(i, p, options); err != nil {
+			return nil, fmt.Errorf("auth: %w", err)
+		}
 		p.Kind = kind
 		p.Scopes = slices.Clone(p.Scopes)
 		s.entries[id] = p
+		s.indexes[id] = i
 	}
 	return s, nil
 }
@@ -104,6 +118,16 @@ func (s *SocialProviders) Options(provider social.Provider) (social.Options, err
 }
 
 func (s *SocialProviders) client(p config.SocialProvider) (*lgconfig.OAuthClient, error) {
+	// Validate again before reading any credential.
+	i := s.indexes[social.Provider(p.Name)]
+	if err := config.ValidateSocialEnv(i, p, s.options); err != nil {
+		return nil, fmt.Errorf("auth: %w", err)
+	}
+	if p.Kind == "oidc" {
+		if err := config.ValidateSocialEndpoints(i, p); err != nil {
+			return nil, fmt.Errorf("auth: %w", err)
+		}
+	}
 	id, secret := s.env(p.ClientIDEnv), s.env(p.ClientSecretEnv)
 	var missing []error
 	if id == "" {

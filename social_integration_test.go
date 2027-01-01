@@ -77,12 +77,12 @@ func TestSocialLoginIntegration(t *testing.T) {
 					defer mu.Unlock()
 					info = map[string]any{"sub": sub, "name": "Fake User", "email": email, "email_verified": verified}
 				}
-				t.Setenv("FASTYGO_TEST_IDP_ID", "test-client")
-				t.Setenv("FASTYGO_TEST_IDP_SECRET", "test-secret")
+				t.Setenv("FASTYGO_AUTH_SOCIAL_FASTYGO_TEST_IDP_ID", "test-client")
+				t.Setenv("FASTYGO_AUTH_SOCIAL_FASTYGO_TEST_IDP_SECRET", "test-secret")
 				providers, err := auth.BuildSocialProviders([]authconfig.SocialProvider{
-					{Name: "authfly", Kind: "oidc", ClientIDEnv: "FASTYGO_TEST_IDP_ID", ClientSecretEnv: "FASTYGO_TEST_IDP_SECRET",
+					{Name: "authfly", Kind: "oidc", ClientIDEnv: "FASTYGO_AUTH_SOCIAL_FASTYGO_TEST_IDP_ID", ClientSecretEnv: "FASTYGO_AUTH_SOCIAL_FASTYGO_TEST_IDP_SECRET",
 						AuthorizeURL: srv.URL + "/oauth/authorize", TokenURL: srv.URL + "/auth/token", UserinfoURL: srv.URL + "/auth/userinfo"},
-					{Name: "google", Kind: "builtin", ClientIDEnv: "FASTYGO_TEST_IDP_ID", ClientSecretEnv: "FASTYGO_TEST_IDP_SECRET", Scopes: []string{"calendar"}},
+					{Name: "google", Kind: "builtin", ClientIDEnv: "FASTYGO_AUTH_SOCIAL_FASTYGO_TEST_IDP_ID", ClientSecretEnv: "FASTYGO_AUTH_SOCIAL_FASTYGO_TEST_IDP_SECRET", Scopes: []string{"calendar"}},
 				}, nil)
 				if err != nil {
 					t.Fatal(err)

@@ -173,14 +173,14 @@ func TestResolveSocialUser(t *testing.T) {
 
 func TestBuildSocialProviders(t *testing.T) {
 	values := map[string]string{
-		"MY_GOOGLE_ID": "google-id", "MY_GOOGLE_SECRET": "google-secret",
-		"MY_IDP_ID": "idp-id", "MY_IDP_SECRET": "idp-secret",
+		"FASTYGO_AUTH_SOCIAL_MY_GOOGLE_ID": "google-id", "FASTYGO_AUTH_SOCIAL_MY_GOOGLE_SECRET": "google-secret",
+		"FASTYGO_AUTH_SOCIAL_MY_IDP_ID": "idp-id", "FASTYGO_AUTH_SOCIAL_MY_IDP_SECRET": "idp-secret",
 	}
 	reads := 0
 	env := func(k string) string { reads++; return values[k] }
 	b, err := auth.BuildSocialProviders([]config.SocialProvider{
-		{Name: "google", Kind: "builtin", ClientIDEnv: "MY_GOOGLE_ID", ClientSecretEnv: "MY_GOOGLE_SECRET", RedirectURL: "/admin/google/callback", Scopes: []string{"calendar"}},
-		{Name: "authfly", Kind: "oidc", ClientIDEnv: "MY_IDP_ID", ClientSecretEnv: "MY_IDP_SECRET",
+		{Name: "google", Kind: "builtin", ClientIDEnv: "FASTYGO_AUTH_SOCIAL_MY_GOOGLE_ID", ClientSecretEnv: "FASTYGO_AUTH_SOCIAL_MY_GOOGLE_SECRET", RedirectURL: "/admin/google/callback", Scopes: []string{"calendar"}},
+		{Name: "authfly", Kind: "oidc", ClientIDEnv: "FASTYGO_AUTH_SOCIAL_MY_IDP_ID", ClientSecretEnv: "FASTYGO_AUTH_SOCIAL_MY_IDP_SECRET",
 			AuthorizeURL: "https://id.example.com/oauth/authorize", TokenURL: "https://id.example.com/auth/token", UserinfoURL: "https://id.example.com/auth/userinfo"},
 	}, env)
 	if err != nil {
@@ -212,13 +212,13 @@ func TestBuildSocialProviders(t *testing.T) {
 		t.Fatal("unexpected custom providers")
 	}
 
-	values["MY_IDP_SECRET"] = "rotated"
+	values["FASTYGO_AUTH_SOCIAL_MY_IDP_SECRET"] = "rotated"
 	opts, err = b.Options("authfly")
 	if err != nil || opts.Client.ClientSecret != "rotated" {
 		t.Fatalf("credentials were not reread: %v", err)
 	}
-	delete(values, "MY_IDP_SECRET")
-	if _, err := b.Custom(); err == nil || err.Error() != `auth: social provider "authfly": environment variable MY_IDP_SECRET is not set` {
+	delete(values, "FASTYGO_AUTH_SOCIAL_MY_IDP_SECRET")
+	if _, err := b.Custom(); err == nil || err.Error() != `auth: social provider "authfly": environment variable FASTYGO_AUTH_SOCIAL_MY_IDP_SECRET is not set` {
 		t.Fatalf("missing secret error: %v", err)
 	}
 	if _, err := b.Options(social.GitHub); err == nil {
@@ -226,26 +226,26 @@ func TestBuildSocialProviders(t *testing.T) {
 	}
 
 	bad := []config.SocialProvider{
-		{Name: "local", ClientIDEnv: "A", ClientSecretEnv: "B"},
-		{Name: "google", ClientIDEnv: "123.apps.googleusercontent.com", ClientSecretEnv: "B"},
-		{Name: "authfly", ClientIDEnv: "A", ClientSecretEnv: "B"},
-		{Name: "google", Kind: "oidc", ClientIDEnv: "A", ClientSecretEnv: "B"},
-		{Name: "authfly", Kind: "builtin", ClientIDEnv: "A", ClientSecretEnv: "B"},
-		{Name: "google", ClientIDEnv: "A", ClientSecretEnv: "B", AuthorizeURL: "https://evil.example.com"},
+		{Name: "local", ClientIDEnv: "FASTYGO_AUTH_SOCIAL_A", ClientSecretEnv: "FASTYGO_AUTH_SOCIAL_B"},
+		{Name: "google", ClientIDEnv: "123.apps.googleusercontent.com", ClientSecretEnv: "FASTYGO_AUTH_SOCIAL_B"},
+		{Name: "authfly", ClientIDEnv: "FASTYGO_AUTH_SOCIAL_A", ClientSecretEnv: "FASTYGO_AUTH_SOCIAL_B"},
+		{Name: "google", Kind: "oidc", ClientIDEnv: "FASTYGO_AUTH_SOCIAL_A", ClientSecretEnv: "FASTYGO_AUTH_SOCIAL_B"},
+		{Name: "authfly", Kind: "builtin", ClientIDEnv: "FASTYGO_AUTH_SOCIAL_A", ClientSecretEnv: "FASTYGO_AUTH_SOCIAL_B"},
+		{Name: "google", ClientIDEnv: "FASTYGO_AUTH_SOCIAL_A", ClientSecretEnv: "FASTYGO_AUTH_SOCIAL_B", AuthorizeURL: "https://evil.example.com"},
 	}
 	for _, p := range bad {
 		if _, err := auth.BuildSocialProviders([]config.SocialProvider{p}, env); err == nil {
 			t.Errorf("accepted invalid provider %+v", p)
 		}
 	}
-	dup := config.SocialProvider{Name: "github", ClientIDEnv: "A", ClientSecretEnv: "B"}
+	dup := config.SocialProvider{Name: "github", ClientIDEnv: "FASTYGO_AUTH_SOCIAL_A", ClientSecretEnv: "FASTYGO_AUTH_SOCIAL_B"}
 	if _, err := auth.BuildSocialProviders([]config.SocialProvider{dup, dup}, env); err == nil {
 		t.Error("accepted duplicate provider")
 	}
 
-	t.Setenv("FASTYGO_TEST_GOOGLE_ID", "from-env")
-	t.Setenv("FASTYGO_TEST_GOOGLE_SECRET", "from-env-secret")
-	osBuilder, err := auth.BuildSocialProviders([]config.SocialProvider{{Name: "google", ClientIDEnv: "FASTYGO_TEST_GOOGLE_ID", ClientSecretEnv: "FASTYGO_TEST_GOOGLE_SECRET"}}, nil)
+	t.Setenv("FASTYGO_AUTH_SOCIAL_FASTYGO_TEST_GOOGLE_ID", "from-env")
+	t.Setenv("FASTYGO_AUTH_SOCIAL_FASTYGO_TEST_GOOGLE_SECRET", "from-env-secret")
+	osBuilder, err := auth.BuildSocialProviders([]config.SocialProvider{{Name: "google", ClientIDEnv: "FASTYGO_AUTH_SOCIAL_FASTYGO_TEST_GOOGLE_ID", ClientSecretEnv: "FASTYGO_AUTH_SOCIAL_FASTYGO_TEST_GOOGLE_SECRET"}}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

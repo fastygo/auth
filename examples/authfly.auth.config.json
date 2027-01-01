@@ -54,8 +54,8 @@
       {
         "name": "authfly",
         "kind": "oidc",
-        "clientIdEnv": "AUTHFLY_CLIENT_ID",
-        "clientSecretEnv": "AUTHFLY_CLIENT_SECRET",
+        "clientIdEnv": "FASTYGO_AUTH_SOCIAL_AUTHFLY_CLIENT_ID",
+        "clientSecretEnv": "FASTYGO_AUTH_SOCIAL_AUTHFLY_CLIENT_SECRET",
         "redirectUrl": "",
         "scopes": [
           "openid",

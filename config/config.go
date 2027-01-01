@@ -180,6 +180,11 @@ func Defaults() Config {
 // Load parses auth.config.json, rejects unknown keys and invalid values, and
 // fills missing keys with defaults.
 func Load(data []byte) (Config, error) {
+	return LoadWithOptions(data, Options{})
+}
+
+// LoadWithOptions loads and validates data with host-controlled options.
+func LoadWithOptions(data []byte, options Options) (Config, error) {
 	var raw map[string]json.RawMessage
 	dec := json.NewDecoder(bytes.NewReader(data))
 	if err := dec.Decode(&raw); err != nil {
@@ -220,7 +225,7 @@ func Load(data []byte) (Config, error) {
 	if _, ok := raw["version"]; !ok {
 		return Config{}, errors.New("config: version is required")
 	}
-	if err := Validate(cfg); err != nil {
+	if err := ValidateWithOptions(cfg, options); err != nil {
 		return Config{}, err
 	}
 	return cfg, nil
@@ -327,8 +332,15 @@ var (
 
 // Validate checks cfg against the constraints of schema/auth.config.schema.json.
 func Validate(c Config) error {
-	bad := func(format string, args ...any) error {
-		return fmt.Errorf("config: "+format, args...)
+	return ValidateWithOptions(c, Options{})
+}
+
+// ValidateWithOptions validates c with host-controlled options. Validation
+// failures are returned as *ValidationError.
+func ValidateWithOptions(c Config, options Options) error {
+	bad := validationError
+	if _, err := socialPrefix(options); err != nil {
+		return err
 	}
 	switch {
 	case c.Version != Version:
@@ -374,6 +386,9 @@ func Validate(c Config) error {
 		case strings.ContainsFunc(p.RedirectURL, unicode.IsSpace):
 			return bad("social.providers[%d].redirectUrl must not contain whitespace", i)
 		}
+		if err := ValidateSocialEnv(i, p, options); err != nil {
+			return err
+		}
 		if p.Kind == "" {
 			if slices.Contains(builtinProviders, p.Name) {
 				p.Kind = "builtin"
@@ -394,10 +409,8 @@ func Validate(c Config) error {
 			if slices.Contains(builtinProviders, p.Name) {
 				return bad("social.providers[%d]: %q is a builtin provider", i, p.Name)
 			}
-			for _, e := range []struct{ k, v string }{{"authorizeUrl", p.AuthorizeURL}, {"tokenUrl", p.TokenURL}, {"userinfoUrl", p.UserinfoURL}} {
-				if !absoluteHTTP(e.v) {
-					return bad("social.providers[%d].%s must be an absolute http(s) URL", i, e.k)
-				}
+			if err := ValidateSocialEndpoints(i, p); err != nil {
+				return err
 			}
 			if p.Issuer != "" && !absoluteHTTP(p.Issuer) {
 				return bad("social.providers[%d].issuer must be an absolute http(s) URL", i)
@@ -440,7 +453,13 @@ func Validate(c Config) error {
 // Marshal returns the canonical JSON of c: two-space indent, struct key order,
 // LF line endings and a final newline. It validates c first.
 func Marshal(c Config) ([]byte, error) {
-	if err := Validate(c); err != nil {
+	return MarshalWithOptions(c, Options{})
+}
+
+// MarshalWithOptions returns canonical JSON after validating c with
+// host-controlled options.
+func MarshalWithOptions(c Config, options Options) ([]byte, error) {
+	if err := ValidateWithOptions(c, options); err != nil {
 		return nil, err
 	}
 	if c.APITokens.DefaultScopes == nil {

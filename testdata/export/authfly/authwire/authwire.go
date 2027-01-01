@@ -112,7 +112,7 @@ func Migrations() []db.Migration { return migrations.All }
 // SocialProviders is the provider list from auth.config.json. Credentials are
 // environment variable names only.
 var SocialProviders = []authconfig.SocialProvider{
-	{Name: "authfly", Kind: "oidc", ClientIDEnv: "AUTHFLY_CLIENT_ID", ClientSecretEnv: "AUTHFLY_CLIENT_SECRET", RedirectURL: "", Scopes: []string{"openid", "email", "profile"}, Issuer: "https://id.example.com", AuthorizeURL: "https://id.example.com/oauth/authorize", TokenURL: "https://id.example.com/auth/token", UserinfoURL: "https://id.example.com/auth/userinfo"},
+	{Name: "authfly", Kind: "oidc", ClientIDEnv: "FASTYGO_AUTH_SOCIAL_AUTHFLY_CLIENT_ID", ClientSecretEnv: "FASTYGO_AUTH_SOCIAL_AUTHFLY_CLIENT_SECRET", RedirectURL: "", Scopes: []string{"openid", "email", "profile"}, Issuer: "https://id.example.com", AuthorizeURL: "https://id.example.com/oauth/authorize", TokenURL: "https://id.example.com/auth/token", UserinfoURL: "https://id.example.com/auth/userinfo"},
 }
 
 // Social is built from SocialProviders. Credentials are read from the
@@ -241,8 +241,8 @@ const configJSON = `{
       {
         "name": "authfly",
         "kind": "oidc",
-        "clientIdEnv": "AUTHFLY_CLIENT_ID",
-        "clientSecretEnv": "AUTHFLY_CLIENT_SECRET",
+        "clientIdEnv": "FASTYGO_AUTH_SOCIAL_AUTHFLY_CLIENT_ID",
+        "clientSecretEnv": "FASTYGO_AUTH_SOCIAL_AUTHFLY_CLIENT_SECRET",
         "redirectUrl": "",
         "scopes": [
           "openid",

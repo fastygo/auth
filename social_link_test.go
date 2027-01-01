@@ -75,12 +75,12 @@ func TestSocialLinkIntegration(t *testing.T) {
 				return exchanges
 			}
 
-			t.Setenv("FASTYGO_TEST_LINK_ID", "client")
-			t.Setenv("FASTYGO_TEST_LINK_SECRET", "secret")
+			t.Setenv("FASTYGO_AUTH_SOCIAL_FASTYGO_TEST_LINK_ID", "client")
+			t.Setenv("FASTYGO_AUTH_SOCIAL_FASTYGO_TEST_LINK_SECRET", "secret")
 			var list []authconfig.SocialProvider
 			for _, name := range []string{"authfly", "second"} {
 				list = append(list, authconfig.SocialProvider{Name: name, Kind: "oidc",
-					ClientIDEnv: "FASTYGO_TEST_LINK_ID", ClientSecretEnv: "FASTYGO_TEST_LINK_SECRET",
+					ClientIDEnv: "FASTYGO_AUTH_SOCIAL_FASTYGO_TEST_LINK_ID", ClientSecretEnv: "FASTYGO_AUTH_SOCIAL_FASTYGO_TEST_LINK_SECRET",
 					AuthorizeURL: srv.URL + "/authorize", TokenURL: srv.URL + "/token", UserinfoURL: srv.URL + "/userinfo"})
 			}
 			providers, err := auth.BuildSocialProviders(list, nil)

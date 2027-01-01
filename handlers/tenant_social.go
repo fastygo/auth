@@ -33,12 +33,19 @@ type socialCache struct {
 	entries map[string]*list.Element
 }
 
-func canonicalConfigHash(cfg config.Config) (string, error) {
+func (h *Handlers) socialOptions() config.Options {
+	if h.hooks.SocialEnvPrefix != "" {
+		return config.Options{SocialEnvPrefix: h.hooks.SocialEnvPrefix}
+	}
+	return h.social.SocialOptions()
+}
+
+func canonicalConfigHash(cfg config.Config, options config.Options) (string, error) {
 	cfg.Social.Providers = slices.Clone(cfg.Social.Providers)
 	for i := range cfg.Social.Providers {
 		cfg.Social.Providers[i].Scopes = slices.Clone(cfg.Social.Providers[i].Scopes)
 	}
-	b, err := config.Marshal(cfg)
+	b, err := config.MarshalWithOptions(cfg, options)
 	if err != nil {
 		return "", err
 	}
@@ -57,7 +64,8 @@ func (h *Handlers) socialFor(ctx context.Context) (requestSocial, error) {
 		return requestSocial{providers: h.social, config: h.cfg.Social.Providers}, nil
 	}
 	cfg := h.requestConfig(ctx)
-	key, err := canonicalConfigHash(cfg)
+	options := h.socialOptions()
+	key, err := canonicalConfigHash(cfg, options)
 	if err != nil {
 		return requestSocial{}, err
 	}
@@ -77,7 +85,7 @@ func (h *Handlers) socialFor(ctx context.Context) (requestSocial, error) {
 	if env == nil {
 		env = h.social.EnvironmentLookup()
 	}
-	built, err := fgauth.BuildSocialProviders(cfg.Social.Providers, env)
+	built, err := fgauth.BuildSocialProvidersWithOptions(cfg.Social.Providers, env, options)
 	if err != nil {
 		return requestSocial{}, err
 	}

@@ -14,7 +14,7 @@ import (
 // because the framework takes those values from the provider registered at
 // application startup.
 func (s *SocialProviders) SupportedCustomProviders(registered *SocialProviders, providers []config.SocialProvider) (*SocialProviders, []config.SocialProvider) {
-	out := &SocialProviders{entries: make(map[social.Provider]config.SocialProvider, len(s.entries)), env: s.env}
+	out := &SocialProviders{entries: make(map[social.Provider]config.SocialProvider, len(s.entries)), env: s.env, options: s.options, indexes: s.indexes}
 	kept := []config.SocialProvider{}
 	scopes := func(p config.SocialProvider) []string {
 		if len(p.Scopes) == 0 {
@@ -42,6 +42,15 @@ func (s *SocialProviders) SupportedCustomProviders(registered *SocialProviders, 
 		kept = append(kept, p)
 	}
 	return out, kept
+}
+
+// SocialOptions returns the host-controlled validation options used to build
+// s, or the zero options when s is nil.
+func (s *SocialProviders) SocialOptions() config.Options {
+	if s == nil {
+		return config.Options{}
+	}
+	return s.options
 }
 
 // EnvironmentLookup returns the environment lookup of s, or nil when s is nil.

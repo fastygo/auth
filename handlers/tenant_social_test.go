@@ -117,13 +117,13 @@ func newTenantSocialFixture(t *testing.T, tg target, explicitTenant bool) *tenan
 	custom := func(prefix string) config.SocialProvider {
 		return config.SocialProvider{
 			Name: "authfly", Kind: "oidc",
-			ClientIDEnv: prefix + "_ID", ClientSecretEnv: prefix + "_SECRET",
+			ClientIDEnv: "FASTYGO_AUTH_SOCIAL_" + prefix + "_ID", ClientSecretEnv: "FASTYGO_AUTH_SOCIAL_" + prefix + "_SECRET",
 			Scopes:       []string{"openid", "email", "profile"},
 			AuthorizeURL: idp.URL + "/authorize", TokenURL: idp.URL + "/token", UserinfoURL: idp.URL + "/userinfo",
 		}
 	}
 	builtin := func(name, prefix string) config.SocialProvider {
-		return config.SocialProvider{Name: name, Kind: "builtin", ClientIDEnv: prefix + "_ID", ClientSecretEnv: prefix + "_SECRET"}
+		return config.SocialProvider{Name: name, Kind: "builtin", ClientIDEnv: "FASTYGO_AUTH_SOCIAL_" + prefix + "_ID", ClientSecretEnv: "FASTYGO_AUTH_SOCIAL_" + prefix + "_SECRET"}
 	}
 	a, b := config.Defaults(), config.Defaults()
 	a.Throttle.LoginPerMinute = 100
@@ -139,8 +139,8 @@ func newTenantSocialFixture(t *testing.T, tg target, explicitTenant bool) *tenan
 	static := config.Defaults()
 	static.Social.Providers = []config.SocialProvider{custom("A")}
 	env := map[string]string{
-		"A_ID": "client-a", "A_SECRET": "secret-a",
-		"B_ID": "client-b", "B_SECRET": "secret-b",
+		"FASTYGO_AUTH_SOCIAL_A_ID": "client-a", "FASTYGO_AUTH_SOCIAL_A_SECRET": "secret-a",
+		"FASTYGO_AUTH_SOCIAL_B_ID": "client-b", "FASTYGO_AUTH_SOCIAL_B_SECRET": "secret-b",
 	}
 	hooks := handlers.Hooks{
 		AllowSocialRegistration: true,
@@ -354,7 +354,7 @@ func TestPerTenantSocialCallbackBinding(t *testing.T) {
 				// A callback on the API route is checked as well.
 				u = start()
 				other := f.get("b")
-				other.Social.Providers = []config.SocialProvider{{Name: "github", ClientIDEnv: "B_ID", ClientSecretEnv: "B_SECRET"}}
+				other.Social.Providers = []config.SocialProvider{{Name: "github", ClientIDEnv: "FASTYGO_AUTH_SOCIAL_B_ID", ClientSecretEnv: "FASTYGO_AUTH_SOCIAL_B_SECRET"}}
 				f.set("b", other)
 				switchTo("b")
 				rec, _ = c.do("GET", "/admin/api/auth/social/authfly/callback?code=code&state="+url.QueryEscape(u.Query().Get("state")), nil)
@@ -465,7 +465,7 @@ func TestPerTenantSocialCache(t *testing.T) {
 			for i := 0; i < 70; i++ {
 				cfg := config.Defaults()
 				cfg.IdleTimeout.Minutes = i + 1
-				cfg.Social.Providers = []config.SocialProvider{{Name: "google", ClientIDEnv: "A_ID", ClientSecretEnv: "A_SECRET"}}
+				cfg.Social.Providers = []config.SocialProvider{{Name: "google", ClientIDEnv: "FASTYGO_AUTH_SOCIAL_A_ID", ClientSecretEnv: "FASTYGO_AUTH_SOCIAL_A_SECRET"}}
 				f.set("many", cfg)
 				options("many")
 				if i%10 == 0 {
@@ -591,8 +591,8 @@ func TestNilConfigForUsesStaticSocialProviders(t *testing.T) {
 	for _, tg := range targets(t) {
 		t.Run(tg.name, func(t *testing.T) {
 			cfg := config.Defaults()
-			cfg.Social.Providers = []config.SocialProvider{{Name: "google", ClientIDEnv: "ID", ClientSecretEnv: "SECRET"}}
-			base := newTestApp(t, tg, cfg, map[string]string{"ID": "static-client", "SECRET": "static-secret"}, handlers.Hooks{})
+			cfg.Social.Providers = []config.SocialProvider{{Name: "google", ClientIDEnv: "FASTYGO_AUTH_SOCIAL_ID", ClientSecretEnv: "FASTYGO_AUTH_SOCIAL_SECRET"}}
+			base := newTestApp(t, tg, cfg, map[string]string{"FASTYGO_AUTH_SOCIAL_ID": "static-client", "FASTYGO_AUTH_SOCIAL_SECRET": "static-secret"}, handlers.Hooks{})
 			c := newHostClient(base, "example.com", "")
 			rec, out := c.do("GET", "/admin/api/auth/options", nil)
 			if rec.Code != 200 || providerNames(out, "social") != "google" {

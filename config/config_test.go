@@ -93,12 +93,12 @@ func TestInvalid(t *testing.T) {
 		"array":                   `[]`,
 		"not json":                `{`,
 		"social unknown key":      `{"version":1,"social":{"google":{}}}`,
-		"social provider unknown": `{"version":1,"social":{"providers":[{"name":"google","clientIdEnv":"A","clientSecretEnv":"B","clientSecret":"x"}]}}`,
-		"social secret value":     `{"version":1,"social":{"providers":[{"name":"google","clientIdEnv":"A B","clientSecretEnv":"B"}]}}`,
-		"social missing env":      `{"version":1,"social":{"providers":[{"name":"google","clientIdEnv":"A"}]}}`,
-		"social bad name":         `{"version":1,"social":{"providers":[{"name":"Google","clientIdEnv":"A","clientSecretEnv":"B"}]}}`,
-		"social duplicate":        `{"version":1,"social":{"providers":[{"name":"google","clientIdEnv":"A","clientSecretEnv":"B"},{"name":"google","clientIdEnv":"C","clientSecretEnv":"D"}]}}`,
-		"social dup scope":        `{"version":1,"social":{"providers":[{"name":"google","clientIdEnv":"A","clientSecretEnv":"B","scopes":["email","email"]}]}}`,
+		"social provider unknown": `{"version":1,"social":{"providers":[{"name":"google","clientIdEnv":"FASTYGO_AUTH_SOCIAL_A","clientSecretEnv":"FASTYGO_AUTH_SOCIAL_B","clientSecret":"x"}]}}`,
+		"social secret value":     `{"version":1,"social":{"providers":[{"name":"google","clientIdEnv":"A B","clientSecretEnv":"FASTYGO_AUTH_SOCIAL_B"}]}}`,
+		"social missing env":      `{"version":1,"social":{"providers":[{"name":"google","clientIdEnv":"FASTYGO_AUTH_SOCIAL_A"}]}}`,
+		"social bad name":         `{"version":1,"social":{"providers":[{"name":"Google","clientIdEnv":"FASTYGO_AUTH_SOCIAL_A","clientSecretEnv":"FASTYGO_AUTH_SOCIAL_B"}]}}`,
+		"social duplicate":        `{"version":1,"social":{"providers":[{"name":"google","clientIdEnv":"FASTYGO_AUTH_SOCIAL_A","clientSecretEnv":"FASTYGO_AUTH_SOCIAL_B"},{"name":"google","clientIdEnv":"FASTYGO_AUTH_SOCIAL_C","clientSecretEnv":"FASTYGO_AUTH_SOCIAL_D"}]}}`,
+		"social dup scope":        `{"version":1,"social":{"providers":[{"name":"google","clientIdEnv":"FASTYGO_AUTH_SOCIAL_A","clientSecretEnv":"FASTYGO_AUTH_SOCIAL_B","scopes":["email","email"]}]}}`,
 		"social providers null":   `{"version":1,"social":{"providers":null}}`,
 		"social not object":       `{"version":1,"social":[]}`,
 	}
@@ -116,7 +116,7 @@ func TestValidVariants(t *testing.T) {
 		`{"version":1,"apiTokens":{"defaultScopes":["records.write","modules.call"],"defaultExpiryDays":30}}`,
 		`{"version":1,"session":{"driver":"redis","lifetimeMinutes":30,"expireOnClose":true},"hash":{"rounds":4}}`,
 		`{"version":1,"idleTimeout":{"minutes":15},"devSeed":{"enabled":true}}`,
-		`{"version":1,"social":{"providers":[{"name":"google","clientIdEnv":"GOOGLE_CLIENT_ID","clientSecretEnv":"GOOGLE_CLIENT_SECRET"},{"name":"acme","clientIdEnv":"ACME_ID","clientSecretEnv":"ACME_SECRET","authorizeUrl":"https://id.example/oauth/authorize","tokenUrl":"https://id.example/auth/token","userinfoUrl":"https://id.example/auth/userinfo","redirectUrl":"https://app.example/auth/acme/callback","scopes":["openid","email"]}]}}`,
+		`{"version":1,"social":{"providers":[{"name":"google","clientIdEnv":"FASTYGO_AUTH_SOCIAL_GOOGLE_CLIENT_ID","clientSecretEnv":"FASTYGO_AUTH_SOCIAL_GOOGLE_CLIENT_SECRET"},{"name":"acme","clientIdEnv":"FASTYGO_AUTH_SOCIAL_ACME_ID","clientSecretEnv":"FASTYGO_AUTH_SOCIAL_ACME_SECRET","authorizeUrl":"https://id.example/oauth/authorize","tokenUrl":"https://id.example/auth/token","userinfoUrl":"https://id.example/auth/userinfo","redirectUrl":"https://app.example/auth/acme/callback","scopes":["openid","email"]}]}}`,
 	} {
 		c, err := Load([]byte(in))
 		if err != nil {
@@ -136,7 +136,7 @@ func TestValidVariants(t *testing.T) {
 // TestSchemaDefaultsMatchDefaults compares every "default" in the JSON Schema
 // with Defaults() serialized to JSON.
 func TestSocialKinds(t *testing.T) {
-	c, err := Load([]byte(`{"version":1,"social":{"providers":[{"name":"github","clientIdEnv":"GITHUB_CLIENT_ID","clientSecretEnv":"GITHUB_CLIENT_SECRET"},{"name":"authfly","issuer":"https://id.example","authorizeUrl":"https://id.example/oauth/authorize","tokenUrl":"https://id.example/auth/token","userinfoUrl":"https://id.example/auth/userinfo","clientIdEnv":"AUTHFLY_CLIENT_ID","clientSecretEnv":"AUTHFLY_CLIENT_SECRET"}]}}`))
+	c, err := Load([]byte(`{"version":1,"social":{"providers":[{"name":"github","clientIdEnv":"FASTYGO_AUTH_SOCIAL_GITHUB_CLIENT_ID","clientSecretEnv":"FASTYGO_AUTH_SOCIAL_GITHUB_CLIENT_SECRET"},{"name":"authfly","issuer":"https://id.example","authorizeUrl":"https://id.example/oauth/authorize","tokenUrl":"https://id.example/auth/token","userinfoUrl":"https://id.example/auth/userinfo","clientIdEnv":"FASTYGO_AUTH_SOCIAL_AUTHFLY_CLIENT_ID","clientSecretEnv":"FASTYGO_AUTH_SOCIAL_AUTHFLY_CLIENT_SECRET"}]}}`))
 	if err != nil {
 		t.Fatal(err)
 	}

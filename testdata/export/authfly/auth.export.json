@@ -1,7 +1,7 @@
 {
   "version": 1,
   "configVersion": 1,
-  "configSha256": "4aeabb30539125d20a82e54f0c1355ca12092f69c43533d59bbca98ae019c383",
+  "configSha256": "a8f8601b304baca17ae73b2897d0da26238c3ec0f2e3bf1cb6ec8647af2d03b0",
   "screens": [
     "login",
     "profile"
@@ -9,18 +9,18 @@
   "files": [
     {
       "path": ".env.example",
-      "sha256": "25a08ed13a9ef883ac09ccc3812eda4a50bd8652475ca7425cf58e805fa5c8b6",
-      "bytes": 271
+      "sha256": "6dccce400b22d61add56fe47aba1a8325d09946467c066e628206ed867ad4c52",
+      "bytes": 311
     },
     {
       "path": "auth.config.json",
-      "sha256": "4aeabb30539125d20a82e54f0c1355ca12092f69c43533d59bbca98ae019c383",
-      "bytes": 1472
+      "sha256": "a8f8601b304baca17ae73b2897d0da26238c3ec0f2e3bf1cb6ec8647af2d03b0",
+      "bytes": 1512
     },
     {
       "path": "authwire/authwire.go",
-      "sha256": "fc9d549feadffcf8bd027b4cd673009d2fb75640bde3dfa83e09838d9f0bea21",
-      "bytes": 7471
+      "sha256": "7fb10e41b5e03446c6899073a3afdc1a0661e6db74ff4c424e9d8974103e8646",
+      "bytes": 7551
     },
     {
       "path": "authwire/makeuser.go",

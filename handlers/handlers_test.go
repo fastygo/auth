@@ -753,16 +753,16 @@ func TestSocialLoginAndLinkRoutes(t *testing.T) {
 			cfg.Social.Providers = []config.SocialProvider{{
 				Name:            "authfly",
 				Kind:            "oidc",
-				ClientIDEnv:     "AUTHFLY_ID",
-				ClientSecretEnv: "AUTHFLY_SECRET",
+				ClientIDEnv:     "FASTYGO_AUTH_SOCIAL_AUTHFLY_ID",
+				ClientSecretEnv: "FASTYGO_AUTH_SOCIAL_AUTHFLY_SECRET",
 				Scopes:          []string{"openid", "email", "profile"},
 				AuthorizeURL:    idp.URL + "/authorize",
 				TokenURL:        idp.URL + "/token",
 				UserinfoURL:     idp.URL + "/userinfo",
 			}}
 			envMap := map[string]string{
-				"AUTHFLY_ID":     "client-1",
-				"AUTHFLY_SECRET": "secret-1",
+				"FASTYGO_AUTH_SOCIAL_AUTHFLY_ID":     "client-1",
+				"FASTYGO_AUTH_SOCIAL_AUTHFLY_SECRET": "secret-1",
 			}
 			c := newTestApp(t, tg, cfg, envMap, handlers.Hooks{
 				IsImpersonating: func(_ context.Context, _ *session.Session, _ *fgauth.User) bool { return impersonating },

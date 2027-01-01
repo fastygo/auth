@@ -686,3 +686,37 @@ Redirects started before upgrading have no binding and must be started again.
 GitHub and Microsoft. `{prefix}/api/auth/social/{provider}/callback` is always mounted and serves every provider.
 Other custom callback paths are mounted only for the static providers, or must be mounted by the host with
 `SocialCallbackFor`.
+
+## Social provider credentials and endpoints (2027-01-01)
+
+Social provider configurations may be edited by tenant administrators, so they cannot reference arbitrary server
+environment variables. Every `social.providers[].clientIdEnv` and `social.providers[].clientSecretEnv`, for built-in
+and custom providers, must start with `config.DefaultSocialEnvPrefix` (`FASTYGO_AUTH_SOCIAL_`) followed by at least one
+character of a valid environment variable name. Matching is case-sensitive. Store only credentials intended for social
+login under this prefix. A tenant administrator can still reference any credential within this namespace; a host that
+needs to isolate tenants from each other must restrict the environment lookup for each tenant.
+
+The host can replace the default prefix with `config.Options{SocialEnvPrefix: "HOST_OAUTH_"}`, passed to
+`config.ValidateWithOptions`, `config.LoadWithOptions`, `config.MarshalWithOptions` and
+`auth.BuildSocialProvidersWithOptions`. For handlers, set `handlers.Hooks.SocialEnvPrefix`. If that hook is empty,
+handlers inherit the prefix of the providers passed to `handlers.New`, or use the default. Use the same prefix
+throughout: static providers passed to `handlers.New` keep the prefix with which they were built. An invalid prefix is
+an error, and the restriction cannot be disabled. These options are host settings and cannot be set in
+`auth.config.json`.
+
+Custom provider `authorizeUrl`, `tokenUrl` and `userinfoUrl` must be absolute HTTPS URLs without user information.
+Plain HTTP is allowed only when the host is exactly `localhost`, `127.0.0.1` or `::1`, with an optional port.
+
+`config.Validate` enforces these rules. `auth.BuildSocialProviders` enforces them independently, and the providers check
+them again immediately before reading credentials from `Hooks.SocialEnv` or another environment lookup.
+
+Validation errors are `*config.ValidationError` values, also retrievable with `errors.As` from errors returned by the
+builder. `Field` is a path such as `social.providers[2].clientSecretEnv`, and `Message` describes the problem. The error
+text keeps the existing `config: ...` format.
+
+The JSON Schema restricts the three endpoint fields to the same URL forms. For environment variable names it keeps the
+general syntax pattern, because the host can change the prefix; its descriptions document the default, and the Go
+validation always enforces the effective prefix.
+
+Existing configurations that reference other environment variable names must move those credentials to allowed names.
+The configuration CLI and the export package use the default prefix.

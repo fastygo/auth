@@ -80,6 +80,10 @@ type Hooks struct {
 	// per-request configurations. When nil, the lookup of the providers passed
 	// to New is used, or os.Getenv.
 	SocialEnv func(string) string
+	// SocialEnvPrefix overrides config.DefaultSocialEnvPrefix for credential
+	// references in per-request configurations. When empty, the prefix of the
+	// providers passed to New is used, or the default prefix.
+	SocialEnvPrefix string
 	// Dev is reported as "dev" in /api/auth/options. When false,
 	// cfg.DevSeed.Enabled is used.
 	Dev bool
