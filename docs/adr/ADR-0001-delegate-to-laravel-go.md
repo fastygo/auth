@@ -97,11 +97,8 @@ Verified by integration test on SQLite and PostgreSQL: after `DELETE FROM sessio
 restores the sign-in inside the wrapped panel; the stored value is 64 hex chars and is not present in the cookie;
 logout rotates the stored hash.
 
-Known limit: when a user who already has a remember token signs in again with "remember me", Laravel Go reuses
-`AuthRememberToken()` (the stored hash) as the new cookie token. `RememberHash` hashes it again, so that second
-browser's cookie does not restore the session. The browser that received the freshly generated raw token keeps
-working. A password change that re-queues the remember cookie from the hashed incoming token has the same
-effect (not verified by test). Fixing this needs a framework change or a decision to accept it.
+The original known limit was that a repeated remember-me login reused the stored hash as the cookie token.
+This is fixed; see "Remember-me on repeated logins" at the end of this document.
 
 ### Password confirmation inside the panel
 
@@ -567,3 +564,51 @@ Replacement for Grok Bot, in core `panel/auth_constructor.go`: delete `authConst
 ### Not verified
 
 The constructor HTTP responses were not fetched from a running AdminitY panel. Byte parity is checked against the constructor writer and encoder reproduced in tests from core `e9cdc8e`, without importing core.
+
+## Remember-me on repeated logins (2027-01-01)
+
+Laravel Go v0.7.0 code path:
+
+- Login: `Attempt`, `Login`, `LoginWithTwoFactor`, and a completed two-factor challenge all reach
+  `guard.completeLogin`. If remember is set, it reads `User.AuthRememberToken()`. Only when that value is empty
+  does it generate a raw token and call `Users.UpdateRememberToken`. Otherwise it reuses the existing value.
+  The cookie contains the user ID, that token, the credential fingerprint, and the expiry. The provider stores
+  only a SHA-256, so a reused value was the hash, and `RememberHash` hashed it again on the next request.
+- Logout: `Logout` generates a new token and calls `UpdateRememberToken`, invalidating remember cookies on every
+  device. `LogoutCurrentDevice` only forgets the current cookie.
+- Password change: `UpdatePassword` and `LogoutOtherDevices` change the fingerprint, which invalidates other
+  sessions and remember cookies. For the current browser, `rememberToken` returns the incoming token as
+  `RememberHash` rewrote it, that is, the hash, and reissues the cookie. Resetting a password also changes the
+  fingerprint.
+- Two-factor changes: disabling two-factor authentication generates a new remember token and stores its hash
+  through `UpdateTwoFactor`. If the current browser had a remember cookie, `changeTwoFactor` reissues a cookie
+  from `User.AuthRememberToken()`, which is the stored hash. Enabling two-factor authentication also reissues
+  that stored value with the new fingerprint.
+
+Chosen: option 1, keep other devices' remember cookies working.
+
+`RememberHash` now also inspects the outgoing `remember_web` cookie. Fresh framework tokens are 52 uppercase
+base32 characters, whereas a stored hash is 64 lowercase hexadecimal characters. If the outgoing token is a stored
+hash, the middleware restores the incoming cookie token when that cookie belongs to the same user and still matches
+the hash. Otherwise it issues a credential encrypted with the application key, containing a purpose label, the user
+ID, and the stored hash. On input, it decrypts that credential, checks the purpose and user, and passes the hash to
+the framework. All other incoming tokens are hashed with SHA-256 as before.
+
+The framework's constant-time comparison in `rememberedBy` is unchanged, and the new checks also use constant-time
+comparison. The database still stores only the SHA-256 hash. Neither raw tokens nor the encrypted credentials are
+stored. A database leak still reveals only hashes; knowing a stored hash does not produce a valid cookie without
+the application key. Logout, password changes, and two-factor changes invalidate both kinds of cookies.
+
+Why option 1: it is closest to Laravel, where one remember token serves several devices until logout or a credential
+change. It also covers password and two-factor cookie reissuance, and works for framework calls as well as
+`handlers`, without middleware changes in the host.
+
+Trade-off: the additional credential depends on the application key (key rotation keeps working while the previous
+key is configured), and the cookie is larger. Recognition of reused values depends on the token formats of
+Laravel Go v0.7.0. A caller that passes a custom raw token consisting of 64 lowercase hexadecimal characters
+directly to `UpdateRememberToken` is not supported; the framework never generates such a token.
+
+Option 2, rejected: clearing the stored hash before every remember login would make the framework generate a new
+token. It is simpler, but it signs out the user's other remembered devices, and clearing before `Attempt` would
+require care so that a failed or pending two-factor login does not revoke existing cookies. It also would not by
+itself fix the cookie reissued after a password change or a two-factor change.

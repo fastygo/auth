@@ -14,7 +14,9 @@ until the stable `v1.0.0`; no tags before that.
 
 - `User` and `Users`: `auth.Users[User]`, `auth.EmailVerifier[User]`, `auth.TwoFactorUpdater[User]` over the Entity v3
   `users` table (SQLite, PostgreSQL). `remember_token` stores the SHA-256 of the remember token; `RememberHash`
-  middleware makes the framework comparison work.
+  middleware makes the framework comparison work. Signing in again with "remember me" issues a usable cookie and
+  keeps other devices' remember cookies working. The same middleware fixes cookies reissued after a password or
+  two-factor change. No migration is required.
 - `User.Identity`: user id, tenant and roles for a later `domain.Principal`.
 - `Users.SeedDevAdmin`: dev user `admin` / `admin@123`, only with `FASTYGO_AUTH_DEV_SEED=1` and never in production.
 - `SessionBridge` and `RequirePasswordConfirmed`: password confirmation checks inside a plain `http.Handler`.
