@@ -88,11 +88,31 @@ func newTestApp(t *testing.T, tg target, cfg config.Config, envMap map[string]st
 	t.Helper()
 	driver := "sqlite"
 	dsn := strings.TrimPrefix(tg.url, "sqlite://")
+	ctx := context.Background()
 	if tg.dialect == fgauth.SQLite {
 		tg.url = "sqlite://" + filepath.Join(t.TempDir(), "auth.db")
 		dsn = strings.TrimPrefix(tg.url, "sqlite://")
 	} else {
 		driver = "pgx"
+		// Isolate handlers tests in their own PostgreSQL schema so parallel
+		// go test ./... runs never collide with the root package's public tables.
+		adminDB, err := sql.Open("pgx", tg.url)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := adminDB.ExecContext(ctx, "CREATE SCHEMA IF NOT EXISTS handlers_test"); err != nil {
+			_ = adminDB.Close()
+			t.Fatal(err)
+		}
+		_ = adminDB.Close()
+		u, err := url.Parse(tg.url)
+		if err != nil {
+			t.Fatal(err)
+		}
+		q := u.Query()
+		q.Set("search_path", "handlers_test")
+		u.RawQuery = q.Encode()
+		tg.url = u.String()
 		dsn = tg.url
 	}
 	raw, err := sql.Open(driver, dsn)
@@ -103,7 +123,6 @@ func newTestApp(t *testing.T, tg target, cfg config.Config, envMap map[string]st
 		raw.SetMaxOpenConns(1)
 	}
 	t.Cleanup(func() { _ = raw.Close() })
-	ctx := context.Background()
 	if tg.dialect == fgauth.Postgres {
 		if _, err := raw.ExecContext(ctx, "DROP TABLE IF EXISTS sessions, users, api_tokens"); err != nil {
 			t.Fatal(err)
