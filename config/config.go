@@ -185,6 +185,17 @@ func Load(data []byte) (Config, error) {
 
 // LoadWithOptions loads and validates data with host-controlled options.
 func LoadWithOptions(data []byte, options Options) (Config, error) {
+	cfg, err := decodeWithOptions(data)
+	if err != nil {
+		return Config{}, err
+	}
+	if err := ValidateWithOptions(cfg, options); err != nil {
+		return Config{}, err
+	}
+	return cfg, nil
+}
+
+func decodeWithOptions(data []byte) (Config, error) {
 	var raw map[string]json.RawMessage
 	dec := json.NewDecoder(bytes.NewReader(data))
 	if err := dec.Decode(&raw); err != nil {
@@ -224,9 +235,6 @@ func LoadWithOptions(data []byte, options Options) (Config, error) {
 	}
 	if _, ok := raw["version"]; !ok {
 		return Config{}, errors.New("config: version is required")
-	}
-	if err := ValidateWithOptions(cfg, options); err != nil {
-		return Config{}, err
 	}
 	return cfg, nil
 }

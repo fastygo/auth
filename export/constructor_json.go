@@ -32,11 +32,17 @@ func ConstructorJSON(tree Tree, canonical []byte) ([]byte, error) {
 
 // ConstructorJSONFor builds the tree for cfg and returns ConstructorJSON.
 func ConstructorJSONFor(cfg config.Config) ([]byte, error) {
-	tree, err := Build(cfg)
+	return ConstructorJSONForWithOptions(cfg, config.Options{})
+}
+
+// ConstructorJSONForWithOptions builds the tree for cfg with host-controlled
+// options and returns ConstructorJSON.
+func ConstructorJSONForWithOptions(cfg config.Config, options config.Options) ([]byte, error) {
+	tree, err := BuildWithOptions(cfg, options)
 	if err != nil {
 		return nil, err
 	}
-	canonical, err := config.Marshal(cfg)
+	canonical, err := config.MarshalWithOptions(cfg, options)
 	if err != nil {
 		return nil, err
 	}

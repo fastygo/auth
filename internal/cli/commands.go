@@ -317,11 +317,14 @@ func cmdExport(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	outDir := ""
 	zipPath := ""
 	asJSON := false
+	var options config.Options
 	for i := 0; i < len(args); i++ {
 		a := args[i]
 		switch {
 		case a == "--json":
 			asJSON = true
+		case a == "--allow-loopback-http":
+			options.AllowLoopbackHTTP = true
 		case a == "--out" || a == "--zip":
 			if i+1 >= len(args) {
 				return usage(stderr, a+" requires a value")
@@ -359,11 +362,11 @@ func cmdExport(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	if n != 1 {
 		return usage(stderr, "export requires exactly one of --out, --zip or --json")
 	}
-	cfg, err := loadConfig(file, stdin)
+	cfg, err := loadConfigWithOptions(file, stdin, options)
 	if err != nil {
 		return fail(stderr, err)
 	}
-	tree, err := export.Build(cfg)
+	tree, err := export.BuildWithOptions(cfg, options)
 	if err != nil {
 		return fail(stderr, err)
 	}
@@ -387,7 +390,7 @@ func cmdExport(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 			return fail(stderr, err)
 		}
 	case asJSON:
-		canonical, err := config.Marshal(cfg)
+		canonical, err := config.MarshalWithOptions(cfg, options)
 		if err != nil {
 			return fail(stderr, err)
 		}
@@ -409,9 +412,12 @@ func cmdCheck(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	}
 	file := ""
 	dir := ""
+	var options config.Options
 	for i := 0; i < len(args); i++ {
 		a := args[i]
 		switch {
+		case a == "--allow-loopback-http":
+			options.AllowLoopbackHTTP = true
 		case a == "--dir":
 			if i+1 >= len(args) {
 				return usage(stderr, "--dir requires a value")
@@ -475,11 +481,11 @@ func cmdCheck(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	if err != nil {
 		problems = append(problems, "missing auth.config.json")
 	} else {
-		cfg, err := config.Load(stored)
+		cfg, err := config.LoadWithOptions(stored, options)
 		if err != nil {
 			problems = append(problems, err.Error())
 		} else {
-			canonical, err := config.Marshal(cfg)
+			canonical, err := config.MarshalWithOptions(cfg, options)
 			if err != nil {
 				problems = append(problems, err.Error())
 			} else {
@@ -491,11 +497,11 @@ func cmdCheck(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		}
 	}
 	if file != "" {
-		cfg, err := loadConfig(file, stdin)
+		cfg, err := loadConfigWithOptions(file, stdin, options)
 		if err != nil {
 			return fail(stderr, err)
 		}
-		canonical, err := config.Marshal(cfg)
+		canonical, err := config.MarshalWithOptions(cfg, options)
 		if err != nil {
 			return fail(stderr, err)
 		}

@@ -735,3 +735,53 @@ development mode. The handler option is explicit and is neither inherited from s
 `handlers.Hooks.Dev`.
 
 This changes the behavior of 0135c24, where loopback HTTP was always allowed.
+
+## Export options and loading saved configurations (2027-01-01)
+
+`export.BuildWithOptions(cfg config.Config, options config.Options) (export.Tree, error)` and
+`export.ConstructorJSONForWithOptions(cfg config.Config, options config.Options) ([]byte, error)` export with
+host-controlled options, including a custom `SocialEnvPrefix` and, for development only, `AllowLoopbackHTTP`.
+`export.Build` and `export.ConstructorJSONFor` use the default options.
+`export.ConstructorJSON` only encodes an existing tree and canonical configuration and does not validate them, so it
+needs no options variant.
+
+The generated `authwire/authwire.go` stores non-default options and uses them when loading its configuration and
+building social providers. Its `NewHandlers` function also applies an enabled loopback option to the handler hooks and
+supplies a custom prefix when the caller leaves the prefix hook empty. The exported loopback option is therefore baked
+into the generated application; export again without it for production. With default options, the output is unchanged.
+
+The CLI `export` and `check` commands accept `--allow-loopback-http`, disabled by default and intended only for
+development. The operator must pass the flag explicitly to `check`; checking does not infer permission from the
+exported files.
+
+### Loading saved configurations
+
+`config.LoadLenient(data []byte, options config.Options) (config.Config, []*config.ValidationError, error)` loads
+previously saved configurations. Use the strict `config.Load` or `config.LoadWithOptions` when creating or changing a
+configuration. `LoadLenient` applies the supplied host options and does not rewrite stored data.
+
+Dropped providers:
+
+- Every successfully decoded social provider that fails `config.ValidateWithOptions` is dropped individually. This
+  includes invalid provider names, missing, malformed or disallowed credential environment variable names, invalid or
+  insecure endpoints, invalid issuers, invalid kinds or kind-specific endpoints, whitespace in redirect URLs, and
+  invalid or duplicate provider scopes.
+- If providers share a name, the first valid provider is kept and each later provider with that name is dropped with
+  code `duplicate` and field `social.providers[i].name`. An earlier invalid provider does not reserve its name.
+- One error is returned per dropped provider: its first validation error, in input order. `Field` refers to the
+  zero-based index in the original input. The remaining providers keep their order and receive the same defaults as
+  strict loading. If all providers are dropped, social login is disabled.
+
+Fatal errors:
+
+- Any decoding error: malformed JSON, trailing data, a missing `version`, unknown keys, wrong JSON types, or `null`
+  values. This includes decoding errors inside an individual social provider, such as a provider that is not an object,
+  an unknown provider key, or a field of the wrong type.
+- Invalid host options.
+- Any validation error outside individual social providers, including an unsupported version and invalid
+  `apiTokens.defaultScopes`. These errors are checked before providers are dropped.
+
+A fatal error returns a zero configuration, no dropped errors and the error. On success, the result passes
+`config.ValidateWithOptions` with the same options. `LoadLenient` applies configuration validation only; additional
+runtime checks, such as the rejection of the reserved provider name `local` by `auth.BuildSocialProviders`, still apply
+when the providers are built.

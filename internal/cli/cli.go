@@ -90,24 +90,28 @@ as JSON.
 
 Print the JSON Schema of auth.config.json (schema.JSON).
 `,
-	"export": `Usage: fastygo-auth export [file] --out dir | --zip file.zip | --json
+	"export": `Usage: fastygo-auth export [file] [--allow-loopback-http] --out dir | --zip file.zip | --json
 
-Build the export tree with export.Build. The file defaults to
+Build the export tree with export.Build, or export.BuildWithOptions when options are given. The file defaults to
 auth.config.json.
 
   --out dir     write the tree below dir
   --zip file    write the deterministic zip archive (Tree.Zip)
   --json        print the constructor export JSON: tree, paths, manifest, canonical
+  --allow-loopback-http
+                development only: allow http on localhost, 127.0.0.1 and ::1
 
 Exactly one output option is required.
 `,
-	"check": `Usage: fastygo-auth check [file] --dir dir
+	"check": `Usage: fastygo-auth check [file] [--allow-loopback-http] --dir dir
 
 Verify a written export in dir against its auth.export.json. Every listed
 file must exist with the recorded SHA-256 and size, no extra files may be
 present, and the manifest configSha256 must match the canonical config.
 When a config file is given, its canonical SHA-256 must match as well.
 Exit 1 when the export has drifted.
+
+Pass --allow-loopback-http for an export created with that flag (development only).
 `,
 	"version": `Usage: fastygo-auth version
 
@@ -183,11 +187,15 @@ func readInput(name string, stdin io.Reader) ([]byte, error) {
 }
 
 func loadConfig(name string, stdin io.Reader) (config.Config, error) {
+	return loadConfigWithOptions(name, stdin, config.Options{})
+}
+
+func loadConfigWithOptions(name string, stdin io.Reader, options config.Options) (config.Config, error) {
 	b, err := readInput(name, stdin)
 	if err != nil {
 		return config.Config{}, err
 	}
-	return config.Load(b)
+	return config.LoadWithOptions(b, options)
 }
 
 func splitFile(args []string) (file string, rest []string) {

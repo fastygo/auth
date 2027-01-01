@@ -119,13 +119,19 @@ func goSource(src string) ([]byte, error) {
 
 // Build returns the file tree for cfg, including the manifest.
 func Build(cfg config.Config) (Tree, error) {
-	canonical, err := config.Marshal(cfg)
+	return BuildWithOptions(cfg, config.Options{})
+}
+
+// BuildWithOptions returns the file tree for cfg validated with host-controlled
+// options. The generated wiring uses the same options at runtime.
+func BuildWithOptions(cfg config.Config, options config.Options) (Tree, error) {
+	canonical, err := config.MarshalWithOptions(cfg, options)
 	if err != nil {
 		return nil, err
 	}
 	// Work on the normalized copy so omitted defaults and inferred social kinds
 	// do not change the output.
-	cfg, err = config.Load(canonical)
+	cfg, err = config.LoadWithOptions(canonical, options)
 	if err != nil {
 		return nil, err
 	}
@@ -140,7 +146,7 @@ func Build(cfg config.Config) (Tree, error) {
 		}
 		tree[p] = b
 	}
-	wire, err := goSource(wiring(cfg))
+	wire, err := goSource(wiringWithOptions(cfg, options))
 	if err != nil {
 		return nil, err
 	}

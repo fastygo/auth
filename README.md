@@ -66,7 +66,7 @@ exactly `localhost`, `127.0.0.1` or `::1`, with an optional port. HTTP to any ot
 Both options default to false. Enable them only in development mode: loopback HTTP in production lets a configured
 provider send server-side requests to local services (SSRF). `handlers.Hooks.Dev` does not enable HTTP.
 `handlers.Hooks.AllowLoopbackHTTP` does not inherit the setting of the providers passed to `handlers.New`; static
-providers use the options with which they were built. The CLI and the export package use the default.
+providers use the options with which they were built. The CLI and the export package use the default unless the options described below are used.
 
 **Behavior change:** in 0135c24, plain HTTP on loopback hosts was always allowed. It is now rejected unless the host
 explicitly enables `AllowLoopbackHTTP`.
@@ -85,7 +85,7 @@ general syntax pattern, because the host can change the prefix; its descriptions
 validation always enforces the effective prefix.
 
 Existing configurations that reference other environment variable names must move those credentials to allowed names.
-The configuration CLI and the export package use the default prefix.
+The configuration CLI uses the default prefix. The export package uses the default prefix unless a custom prefix is passed to its `WithOptions` functions.
 
 ### Validation error codes
 
@@ -104,6 +104,38 @@ not be renamed or reused; new codes may be added.
 | `config.CodeEnvNotAllowed` | `env_not_allowed` | The environment variable is outside the allowed prefix. |
 | `config.CodeInvalidURL` | `invalid_url` | The URL is malformed or uses an unsupported form. |
 | `config.CodeInsecureURL` | `insecure_url` | The endpoint uses HTTP where HTTPS is required. |
+
+### Loading saved configurations
+
+`config.LoadLenient(data []byte, options config.Options) (config.Config, []*config.ValidationError, error)` loads
+previously saved configurations. Use the strict `config.Load` or `config.LoadWithOptions` when creating or changing a
+configuration. `LoadLenient` applies the supplied host options and does not rewrite stored data.
+
+Dropped providers:
+
+- Every successfully decoded social provider that fails `config.ValidateWithOptions` is dropped individually. This
+  includes invalid provider names, missing, malformed or disallowed credential environment variable names, invalid or
+  insecure endpoints, invalid issuers, invalid kinds or kind-specific endpoints, whitespace in redirect URLs, and
+  invalid or duplicate provider scopes.
+- If providers share a name, the first valid provider is kept and each later provider with that name is dropped with
+  code `duplicate` and field `social.providers[i].name`. An earlier invalid provider does not reserve its name.
+- One error is returned per dropped provider: its first validation error, in input order. `Field` refers to the
+  zero-based index in the original input. The remaining providers keep their order and receive the same defaults as
+  strict loading. If all providers are dropped, social login is disabled.
+
+Fatal errors:
+
+- Any decoding error: malformed JSON, trailing data, a missing `version`, unknown keys, wrong JSON types, or `null`
+  values. This includes decoding errors inside an individual social provider, such as a provider that is not an object,
+  an unknown provider key, or a field of the wrong type.
+- Invalid host options.
+- Any validation error outside individual social providers, including an unsupported version and invalid
+  `apiTokens.defaultScopes`. These errors are checked before providers are dropped.
+
+A fatal error returns a zero configuration, no dropped errors and the error. On success, the result passes
+`config.ValidateWithOptions` with the same options. `LoadLenient` applies configuration validation only; additional
+runtime checks, such as the rejection of the reserved provider name `local` by `auth.BuildSocialProviders`, still apply
+when the providers are built.
 
 ## A7: social login
 
@@ -150,6 +182,18 @@ if err := tree.WriteDir(dir); err != nil {
 
 The tree contains the canonical `auth.config.json`, `.env.example` with environment names only, the laravel-starter auth migrations, `authwire/authwire.go`, `authwire/makeuser.go` and `auth.export.json`. Screens are not generated. The manifest references the fastygo/core screen spec IDs `login` and `profile`. Copy only the migration files the target app does not already have. The generated wiring imports `app/database/migrations`, so the target module must be named `app`.
 
+`export.BuildWithOptions(cfg config.Config, options config.Options) (export.Tree, error)` and
+`export.ConstructorJSONForWithOptions(cfg config.Config, options config.Options) ([]byte, error)` export with
+host-controlled options, including a custom `SocialEnvPrefix` and, for development only, `AllowLoopbackHTTP`.
+`export.Build` and `export.ConstructorJSONFor` use the default options.
+`export.ConstructorJSON` only encodes an existing tree and canonical configuration and does not validate them, so it
+needs no options variant.
+
+The generated `authwire/authwire.go` stores non-default options and uses them when loading its configuration and
+building social providers. Its `NewHandlers` function also applies an enabled loopback option to the handler hooks and
+supplies a custom prefix when the caller leaves the prefix hook empty. The exported loopback option is therefore baked
+into the generated application; export again without it for production. With default options, the output is unchanged.
+
 Golden files are under `testdata/export/`. Run `go test ./export -update` to rewrite them. See ADR-0001, section A8.
 
 ## A9: HTTP handlers and embedded schema
@@ -188,6 +232,11 @@ fastygo-auth version
 ```
 
 Use `-` as the file name to read the configuration from standard input. Exit codes: 0 success, 1 validation error or failed check, 2 usage error.
+
+Add `--allow-loopback-http` to `fastygo-auth export`, with `--out`, `--zip` or `--json`, to export a development
+configuration that uses HTTP on `localhost`, `127.0.0.1` or `::1`. The generated application keeps this setting.
+Pass the same flag to `fastygo-auth check` to verify such an export. Without the flag, both commands require HTTPS.
+Other CLI commands always use the default options.
 
 `export --zip` writes `Tree.Zip()`. `export --json` writes the constructor export response (`export.ConstructorJSON`). See ADR-0001, section A10.
 
