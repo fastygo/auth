@@ -426,3 +426,37 @@ user to be the one who started the connection.
 
 Tests run both modes through the real callback with a local `httptest` provider on SQLite and PostgreSQL. Connecting and
 disconnecting real Google, GitHub, Microsoft and Authfly accounts, and the AdminitY profile buttons, are not verified.
+
+## A8: export (2027-01-01)
+
+`export.Build(cfg config.Config) (Tree, error)` turns one `auth.config.json` into a deterministic file tree. The AdminitY constructor and the CLI (a later step) both call it, so the same configuration produces byte-identical files.
+
+`Tree` is `map[string][]byte` from slash-separated paths to contents. Every file uses LF line endings and ends with a newline. `Tree.Paths` returns sorted paths. `Tree.MarshalJSON` encodes the tree as a JSON object of paths to file contents as strings, so the constructor can serialize it for the UI. `Tree.WriteDir(dir)` writes the files and rejects paths that escape `dir`.
+
+Build first canonicalizes the config with `config.Marshal` and loads that copy, so omitted defaults do not change the output. The tree includes `auth.export.json`. The manifest lists `version`, `configVersion`, `configSha256` of the canonical config, `screens`, and `files` with `path`, `sha256` and `bytes` for every generated file except the manifest itself. Files are sorted by path.
+
+### Screens
+
+A8 does not generate screens. `@fastygo/compose` 0.1.0 and `@fastygo/ui` 0.1.0 are on npm, but 0.1.0 has no auth screens. The panel core screens are built from fastygo/core `tools/compose` (`bun run compose:screens`). The manifest therefore references the core screen spec IDs `login` and `profile`, read from `packages/specs/screens/login.json` and `packages/specs/screens/profile.json` in fastygo/core. `export.Screens` is that list.
+
+Open item: screen generation becomes possible once `@fastygo/compose` 0.1.1 is published with auth screens.
+
+### Generated files
+
+- `auth.config.json`: the canonical config.
+- `.env.example`: environment names only, with empty values. Always `APP_KEY`, `APP_URL`, `APP_ENV`, `DATABASE_URL`, `SESSION_DRIVER`, `SESSION_LIFETIME`, `SESSION_EXPIRE_ON_CLOSE`, `BCRYPT_ROUNDS` and `FASTYGO_AUTH_DEV_SEED`. `SESSION_TABLE` is included when `session.driver` is `database`. Social client id and secret names are included, sorted, when providers are configured.
+- `database/migrations/`: byte copies of the laravel-starter files `migrations.go`, `2026_12_19_000000_create_system_tables.go`, `2027_01_01_000000_add_remember_token_to_users.go` and `2027_01_01_000001_add_auth_columns.go`. The starter registers each migration by name in `init`, and `bootstrap/app.go` passes `migrations.All`. The framework records applied names, so a starter that already has these migrations does not run them again. Copy only the files the target app does not already have, because two files with the same name would register it twice. The system tables migration is included because a fresh Laravel Go app does not have the Entity system tables.
+- `authwire/authwire.go`: `Open` opens `sqlite://` or `postgres://`, registers the sqlite and pgx drivers, calls `EnsureSystemTables`, builds `Users` with `PasswordConfirmationWithin` from the config, seeds the dev admin only when `devSeed.enabled`, and builds `TokenGuard` only when `apiTokens.enabled`, with `TenantColumn` and `RevokedColumn` from the config. `Options` sets the users provider `laravel.Users[fgauth.User]`, the session driver, lifetime and expire-on-close, the `sessions` table for the database driver, and bcrypt rounds. Web middleware appends `fgauth.RememberHash{}`, `lgauth.Session[fgauth.User]` (with `RememberFor` when remember-me is enabled) and `fgauth.SessionBridge{}`, matching AdminitY. Social providers are emitted only when `social.providers` is not empty: `BuildSocialProviders`, `Register` and `ApplyBuiltin`. `SocialLoginOptions` keeps `DisableRegistration: true` and uses `social.linkByVerifiedEmail`.
+- Named routes: `two-factor.challenge` is registered only when `twoFactor.enabled`, and `password.reset` only when `passwordReset.enabled`. The handlers answer 501. They reserve the route names Laravel Go redirects to. fastygo/core `panel.Mount` registers the real handlers.
+- `authwire/makeuser.go`: command `auth:make-user`, which creates or updates a user with `Users.UpsertUser`, as `adminity:make-user` does for the users table.
+
+The generated import `app/database/migrations` assumes the target module is named `app`, which is the laravel-starter module name.
+
+### Not generated
+
+- The idle check. It lives in fastygo/core `meta` (`CheckIdle` and `TouchIdle`, session key `panel.last_seen`), not in fastygo/auth, so there is no reusable helper to emit. `IdleTimeoutMinutes` is copied into the wiring as a constant only.
+- `panel.Mount`, the NoLimit body and upload limits, the panel login, 2FA, reset and social routes, and `Meta.PutUser`. Those are specific to fastygo/core and AdminitY.
+- Login and two-factor throttle limits, email verification, and the login identifier. The generated wiring does not add login handlers. `Users.FindForLogin` matches email and then name.
+- Screens, as described above.
+
+The constructor calls `export.Build` from the panel Go backend and shows the file tree and the manifest in the UI.

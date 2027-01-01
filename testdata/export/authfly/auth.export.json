@@ -1,0 +1,51 @@
+{
+  "version": 1,
+  "configVersion": 1,
+  "configSha256": "4aeabb30539125d20a82e54f0c1355ca12092f69c43533d59bbca98ae019c383",
+  "screens": [
+    "login",
+    "profile"
+  ],
+  "files": [
+    {
+      "path": ".env.example",
+      "sha256": "25a08ed13a9ef883ac09ccc3812eda4a50bd8652475ca7425cf58e805fa5c8b6",
+      "bytes": 271
+    },
+    {
+      "path": "auth.config.json",
+      "sha256": "4aeabb30539125d20a82e54f0c1355ca12092f69c43533d59bbca98ae019c383",
+      "bytes": 1472
+    },
+    {
+      "path": "authwire/authwire.go",
+      "sha256": "b4d2e44d23fc43e1008f8742ffd604222ad871bfbca83c52336a11155e99bde5",
+      "bytes": 7181
+    },
+    {
+      "path": "authwire/makeuser.go",
+      "sha256": "e4b4f944a149d25f59cb13ae255ef9f8225fef2a6cb4ffdea1b0016f5c0505e4",
+      "bytes": 2149
+    },
+    {
+      "path": "database/migrations/2026_12_19_000000_create_system_tables.go",
+      "sha256": "f16e9315fc9f6793e666aaa319e9ab95388b2b14efb95b7ab680c1ef9548505b",
+      "bytes": 1332
+    },
+    {
+      "path": "database/migrations/2027_01_01_000000_add_remember_token_to_users.go",
+      "sha256": "f8e7dbe96512dd47298840711ac135f685b5b116be7ecaa4cf658b9c4be4460e",
+      "bytes": 491
+    },
+    {
+      "path": "database/migrations/2027_01_01_000001_add_auth_columns.go",
+      "sha256": "f903fbcb19b842958c06da6866ef6e51cd268a467e7de21a9c8dc9fdc98e67df",
+      "bytes": 706
+    },
+    {
+      "path": "database/migrations/migrations.go",
+      "sha256": "07d67e311dd0e436f6e9b798f0c79d024ac45c3be1c0a82149b877b8301d91fb",
+      "bytes": 405
+    }
+  ]
+}

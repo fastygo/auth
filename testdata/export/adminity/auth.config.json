@@ -1,0 +1,56 @@
+{
+  "version": 1,
+  "login": {
+    "identifier": "emailOrName"
+  },
+  "remember": {
+    "enabled": true,
+    "lifetimeDays": 400
+  },
+  "throttle": {
+    "loginPerMinute": 5,
+    "twoFactorPerMinute": 5
+  },
+  "passwordConfirmation": {
+    "withinMinutes": 180
+  },
+  "idleTimeout": {
+    "minutes": 0
+  },
+  "devSeed": {
+    "enabled": false
+  },
+  "twoFactor": {
+    "enabled": true
+  },
+  "emailVerification": {
+    "enabled": false,
+    "linkLifetimeMinutes": 60
+  },
+  "passwordReset": {
+    "enabled": true,
+    "linkLifetimeMinutes": 60
+  },
+  "apiTokens": {
+    "enabled": true,
+    "defaultScopes": [
+      "records.read"
+    ],
+    "defaultExpiryDays": 0,
+    "tenantColumn": true,
+    "revokedColumn": true
+  },
+  "session": {
+    "driver": "database",
+    "lifetimeMinutes": 120,
+    "expireOnClose": false
+  },
+  "hash": {
+    "driver": "bcrypt",
+    "rounds": 12
+  },
+  "social": {
+    "providers": [],
+    "linkByVerifiedEmail": false
+  }
+}

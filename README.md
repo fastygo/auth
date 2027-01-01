@@ -60,3 +60,27 @@ variable names only. See ADR-0001, section A6.
 
 A user can connect only one external identity, because `users` has a single `provider` and `external_id` pair.
 See the A7 addendum in ADR-0001.
+
+## A8: export
+
+`export.Build` turns an `auth.config.json` into a deterministic file tree. The AdminitY constructor calls it from the panel Go backend and shows the tree and the manifest in the UI.
+
+```go
+cfg, err := config.Load(data)
+if err != nil {
+	return err
+}
+tree, err := export.Build(cfg)
+if err != nil {
+	return err
+}
+// tree JSON is an object of paths to file contents.
+// tree[export.ManifestName] is auth.export.json, including screens ["login", "profile"].
+if err := tree.WriteDir(dir); err != nil {
+	return err
+}
+```
+
+The tree contains the canonical `auth.config.json`, `.env.example` with environment names only, the laravel-starter auth migrations, `authwire/authwire.go`, `authwire/makeuser.go` and `auth.export.json`. Screens are not generated. The manifest references the fastygo/core screen spec IDs `login` and `profile`. Copy only the migration files the target app does not already have. The generated wiring imports `app/database/migrations`, so the target module must be named `app`.
+
+Golden files are under `testdata/export/`. Run `go test ./export -update` to rewrite them. See ADR-0001, section A8.
