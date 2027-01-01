@@ -125,3 +125,21 @@ fastygo-auth version
 Use `-` as the file name to read the configuration from standard input. Exit codes: 0 success, 1 validation error or failed check, 2 usage error.
 
 `export --zip` writes `Tree.Zip()`. `export --json` writes the constructor export response (`export.ConstructorJSON`). See ADR-0001, section A10.
+
+## Per-request handler configuration
+
+Set `handlers.Hooks.ConfigFor` to resolve `auth.config.json` for each request, for example per tenant:
+
+```go
+hooks.ConfigFor = func(r *http.Request) (config.Config, error) {
+	return loadTenantConfig(r)
+}
+```
+
+When the hook is nil, handlers use the configuration passed to `handlers.New` and mount feature routes according to
+that configuration. When it is set, 2FA, password reset, and email verification routes are always mounted and return
+501 with their `*_unavailable` code if the request's configuration disables them. The login throttle,
+`login.identifier`, password-confirmation window, and idle timeout also come from that configuration.
+`Hooks.IdleTimeout` and `Hooks.ConfirmTTL` keep overriding it. An error from `ConfigFor` returns a generic 500 JSON
+error. Hosts that enforce idle timeouts on other routes can use `handlers.IdleMiddleware()` instead of
+`auth.IdleTimeout`. Social providers remain those passed to `handlers.New`.

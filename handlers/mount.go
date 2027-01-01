@@ -30,15 +30,15 @@ func Mount(r *routing.Router, h *Handlers, mw ...web.Middleware) {
 
 	// Laravel Go requires a route named "two-factor.challenge" at startup
 	// whenever the registered user type implements TwoFactorAuthenticatable.
-	if h.cfg.TwoFactor.Enabled {
+	if h.dynamicConfig() || h.cfg.TwoFactor.Enabled {
 		r.Post(base+"/api/auth/two-factor-challenge", buf(h.TwoFactorChallenge())).Middleware(mw...)
 		r.Post(base+"/api/profile/two-factor/enable", buf(h.TwoFactorEnable())).Middleware(mw...)
 		r.Post(base+"/api/profile/two-factor/confirm", buf(h.TwoFactorConfirm())).Middleware(mw...)
 		r.Post(base+"/api/profile/two-factor/disable", buf(h.TwoFactorDisable())).Middleware(mw...)
 		r.Post(base+"/api/profile/two-factor/recovery-codes", buf(h.TwoFactorRecoveryCodes())).Middleware(mw...)
-		r.Get(base+"/two-factor-challenge", func(_ *web.Request) *web.Response {
+		r.Get(base+"/two-factor-challenge", h.webFeatureGate(func(_ *web.Request) *web.Response {
 			return web.JSON(map[string]any{"twoFactorRequired": true}).WithStatus(http.StatusAccepted)
-		}).Name("two-factor.challenge").Middleware(mw...)
+		}, twoFactorGate)).Name("two-factor.challenge").Middleware(mw...)
 	} else {
 		r.Get(base+"/two-factor-challenge", func(_ *web.Request) *web.Response {
 			return web.JSON(map[string]any{"error": map[string]string{
@@ -48,18 +48,18 @@ func Mount(r *routing.Router, h *Handlers, mw ...web.Middleware) {
 		}).Name("two-factor.challenge").Middleware(mw...)
 	}
 
-	if h.cfg.PasswordReset.Enabled {
+	if h.dynamicConfig() || h.cfg.PasswordReset.Enabled {
 		r.Post(base+"/api/auth/forgot-password", buf(h.ForgotPassword())).Middleware(mw...)
 		r.Post(base+"/api/auth/reset-password", buf(h.ResetPassword())).Middleware(mw...)
-		r.Get(base+"/reset-password/{token}", func(req *web.Request) *web.Response {
+		r.Get(base+"/reset-password/{token}", h.webFeatureGate(func(req *web.Request) *web.Response {
 			return web.JSON(map[string]any{
 				"token": req.PathValue("token"),
 				"email": req.URL.Query().Get("email"),
 			})
-		}).Name("password.reset").Middleware(mw...)
+		}, passwordResetGate)).Name("password.reset").Middleware(mw...)
 	}
 
-	if h.cfg.EmailVerification.Enabled {
+	if h.dynamicConfig() || h.cfg.EmailVerification.Enabled {
 		r.Post(base+"/api/auth/email/verification-notification", buf(h.VerificationSend())).Middleware(mw...)
 		r.Get(base+"/api/auth/email/verify/{id}/{hash}", buf(h.VerifyEmail())).Name("verification.verify").Middleware(mw...)
 	}
@@ -108,18 +108,18 @@ func (h *Handlers) Handler() http.Handler {
 	m.Handle("POST "+base+"/api/auth/confirm", h.ConfirmPassword())
 	m.Handle("POST "+base+"/api/profile/password", h.ProfilePassword())
 	m.Handle("POST "+base+"/api/profile/email", h.ProfileEmail())
-	if h.cfg.TwoFactor.Enabled {
+	if h.dynamicConfig() || h.cfg.TwoFactor.Enabled {
 		m.Handle("POST "+base+"/api/auth/two-factor-challenge", h.TwoFactorChallenge())
 		m.Handle("POST "+base+"/api/profile/two-factor/enable", h.TwoFactorEnable())
 		m.Handle("POST "+base+"/api/profile/two-factor/confirm", h.TwoFactorConfirm())
 		m.Handle("POST "+base+"/api/profile/two-factor/disable", h.TwoFactorDisable())
 		m.Handle("POST "+base+"/api/profile/two-factor/recovery-codes", h.TwoFactorRecoveryCodes())
 	}
-	if h.cfg.PasswordReset.Enabled {
+	if h.dynamicConfig() || h.cfg.PasswordReset.Enabled {
 		m.Handle("POST "+base+"/api/auth/forgot-password", h.ForgotPassword())
 		m.Handle("POST "+base+"/api/auth/reset-password", h.ResetPassword())
 	}
-	if h.cfg.EmailVerification.Enabled {
+	if h.dynamicConfig() || h.cfg.EmailVerification.Enabled {
 		m.Handle("POST "+base+"/api/auth/email/verification-notification", h.VerificationSend())
 		m.Handle("GET "+base+"/api/auth/email/verify/{id}/{hash}", h.VerifyEmail())
 	}

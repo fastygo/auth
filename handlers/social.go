@@ -186,7 +186,7 @@ func finishSocialResponse(wr *web.Request, res *web.Response) (string, error) {
 
 // SocialRedirect handles GET /api/auth/social/{provider}/redirect.
 func (h *Handlers) SocialRedirect() http.Handler {
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	return h.withConfig(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
 		provider := r.PathValue("provider")
 		wr := fgauth.WebRequest(r.Context())
@@ -209,22 +209,22 @@ func (h *Handlers) SocialRedirect() http.Handler {
 			return
 		}
 		http.Redirect(w, r, location, http.StatusFound)
-	})
+	}, nil)
 }
 
 // SocialCallback handles GET /api/auth/social/{provider}/callback.
 func (h *Handlers) SocialCallback() http.Handler {
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	return h.withConfig(func(w http.ResponseWriter, r *http.Request) {
 		h.finishSocialCallback(w, r, r.PathValue("provider"))
-	})
+	}, nil)
 }
 
 // SocialCallbackFor handles a custom callback path bound to a fixed provider
 // name (for example /auth/{provider}/callback).
 func (h *Handlers) SocialCallbackFor(name string) http.Handler {
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	return h.withConfig(func(w http.ResponseWriter, r *http.Request) {
 		h.finishSocialCallback(w, r, name)
-	})
+	}, nil)
 }
 
 func (h *Handlers) finishSocialCallback(w http.ResponseWriter, r *http.Request, name string) {
@@ -304,7 +304,7 @@ func (h *Handlers) finishSocialCallback(w http.ResponseWriter, r *http.Request, 
 
 // SocialStatus handles GET /api/profile/social.
 func (h *Handlers) SocialStatus() http.Handler {
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	return h.withConfig(func(w http.ResponseWriter, r *http.Request) {
 		_, u, ok := h.requireAuth(w, r, false)
 		if !ok {
 			return
@@ -333,12 +333,12 @@ func (h *Handlers) SocialStatus() http.Handler {
 			"label":     label,
 			"providers": h.SocialProviders(),
 		})
-	})
+	}, nil)
 }
 
 // SocialConnect handles POST /api/profile/social/{provider}/connect.
 func (h *Handlers) SocialConnect() http.Handler {
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	return h.withConfig(func(w http.ResponseWriter, r *http.Request) {
 		sess, u, ok := h.requireAuth(w, r, true)
 		if !ok {
 			return
@@ -375,12 +375,12 @@ func (h *Handlers) SocialConnect() http.Handler {
 			return
 		}
 		writeJSON(w, http.StatusOK, map[string]string{"url": location})
-	})
+	}, nil)
 }
 
 // SocialDisconnect handles POST /api/profile/social/disconnect.
 func (h *Handlers) SocialDisconnect() http.Handler {
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	return h.withConfig(func(w http.ResponseWriter, r *http.Request) {
 		sess, u, ok := h.requireAuth(w, r, true)
 		if !ok {
 			return
@@ -417,5 +417,5 @@ func (h *Handlers) SocialDisconnect() http.Handler {
 			return
 		}
 		writeJSON(w, http.StatusOK, map[string]any{"ok": true, "linked": ""})
-	})
+	}, nil)
 }

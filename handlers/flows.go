@@ -21,7 +21,7 @@ const (
 )
 
 func (h *Handlers) confirmation(ctx context.Context) (time.Time, bool, error) {
-	ttl := h.ConfirmTTL()
+	ttl := h.requestConfirmTTL(ctx)
 	now := h.now()
 	err := fgauth.RequirePasswordConfirmed[fgauth.User](ctx, ttl, now)
 	if err == nil {
@@ -44,6 +44,10 @@ func (h *Handlers) IsConfirmed(ctx context.Context) bool {
 // action. It writes the JSON error response and returns false when the action
 // must not proceed.
 func (h *Handlers) RequireConfirmation(w http.ResponseWriter, r *http.Request) bool {
+	r, resolved := h.resolveConfig(w, r)
+	if !resolved {
+		return false
+	}
 	_, ok, err := h.confirmation(r.Context())
 	if err != nil {
 		h.logError("read password confirmation", err)
@@ -59,7 +63,7 @@ func (h *Handlers) RequireConfirmation(w http.ResponseWriter, r *http.Request) b
 
 // ConfirmStatus handles GET /api/auth/confirm.
 func (h *Handlers) ConfirmStatus() http.Handler {
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	return h.withConfig(func(w http.ResponseWriter, r *http.Request) {
 		if _, _, ok := h.requireAuth(w, r, false); !ok {
 			return
 		}
@@ -74,12 +78,12 @@ func (h *Handlers) ConfirmStatus() http.Handler {
 			resp["expiresAt"] = exp.UTC().Format(time.RFC3339)
 		}
 		writeJSON(w, http.StatusOK, resp)
-	})
+	}, nil)
 }
 
 // ConfirmPassword handles POST /api/auth/confirm.
 func (h *Handlers) ConfirmPassword() http.Handler {
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	return h.withConfig(func(w http.ResponseWriter, r *http.Request) {
 		sess, u, ok := h.requireAuth(w, r, true)
 		if !ok {
 			return
@@ -118,18 +122,18 @@ func (h *Handlers) ConfirmPassword() http.Handler {
 			return
 		}
 		_ = rate.Clear(r.Context(), rateKey)
-		exp := h.now().Add(h.ConfirmTTL())
+		exp := h.now().Add(h.requestConfirmTTL(r.Context()))
 		writeJSON(w, http.StatusOK, map[string]any{
 			"confirmed": true,
 			"expiresAt": exp.UTC().Format(time.RFC3339),
 		})
-	})
+	}, nil)
 }
 
 // TwoFactorChallenge handles POST /api/auth/two-factor-challenge.
 func (h *Handlers) TwoFactorChallenge() http.Handler {
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if !h.cfg.TwoFactor.Enabled {
+	return h.withConfig(func(w http.ResponseWriter, r *http.Request) {
+		if !h.requestConfig(r.Context()).TwoFactor.Enabled {
 			writeErr(w, http.StatusNotImplemented, "two_factor_unavailable", "Two-factor authentication is not available.")
 			return
 		}
@@ -167,17 +171,17 @@ func (h *Handlers) TwoFactorChallenge() http.Handler {
 			return
 		}
 		h.finishSignedIn(w, r, wr, http.StatusUnauthorized, "unauthenticated", "Sign in to continue.")
-	})
+	}, twoFactorGate)
 }
 
 // TwoFactorEnable handles POST /api/profile/two-factor/enable.
 func (h *Handlers) TwoFactorEnable() http.Handler {
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	return h.withConfig(func(w http.ResponseWriter, r *http.Request) {
 		if _, _, ok := h.requireAuth(w, r, true); !ok {
 			return
 		}
 		wr := fgauth.WebRequest(r.Context())
-		if wr == nil || h.users == nil || !h.cfg.TwoFactor.Enabled {
+		if wr == nil || h.users == nil || !h.requestConfig(r.Context()).TwoFactor.Enabled {
 			writeErr(w, http.StatusNotImplemented, "two_factor_unavailable", "Two-factor authentication is not available.")
 			return
 		}
@@ -207,18 +211,18 @@ func (h *Handlers) TwoFactorEnable() http.Handler {
 			"otpauthUrl": setup.OTPAuthURL(),
 			"qrSvg":      svg,
 		})
-	})
+	}, twoFactorGate)
 }
 
 // TwoFactorConfirm handles POST /api/profile/two-factor/confirm.
 func (h *Handlers) TwoFactorConfirm() http.Handler {
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	return h.withConfig(func(w http.ResponseWriter, r *http.Request) {
 		_, u, ok := h.requireAuth(w, r, true)
 		if !ok {
 			return
 		}
 		wr := fgauth.WebRequest(r.Context())
-		if wr == nil || h.users == nil || !h.cfg.TwoFactor.Enabled {
+		if wr == nil || h.users == nil || !h.requestConfig(r.Context()).TwoFactor.Enabled {
 			writeErr(w, http.StatusNotImplemented, "two_factor_unavailable", "Two-factor authentication is not available.")
 			return
 		}
@@ -235,12 +239,12 @@ func (h *Handlers) TwoFactorConfirm() http.Handler {
 		}
 		codes := h.loadRecoveryCodes(r.Context(), u.ID)
 		writeJSON(w, http.StatusOK, map[string]any{"ok": true, "recoveryCodes": codes})
-	})
+	}, twoFactorGate)
 }
 
 // TwoFactorDisable handles POST /api/profile/two-factor/disable.
 func (h *Handlers) TwoFactorDisable() http.Handler {
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	return h.withConfig(func(w http.ResponseWriter, r *http.Request) {
 		if _, _, ok := h.requireAuth(w, r, true); !ok {
 			return
 		}
@@ -248,7 +252,7 @@ func (h *Handlers) TwoFactorDisable() http.Handler {
 			return
 		}
 		wr := fgauth.WebRequest(r.Context())
-		if wr == nil || h.users == nil || !h.cfg.TwoFactor.Enabled {
+		if wr == nil || h.users == nil || !h.requestConfig(r.Context()).TwoFactor.Enabled {
 			writeErr(w, http.StatusNotImplemented, "two_factor_unavailable", "Two-factor authentication is not available.")
 			return
 		}
@@ -258,12 +262,12 @@ func (h *Handlers) TwoFactorDisable() http.Handler {
 			return
 		}
 		writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
-	})
+	}, twoFactorGate)
 }
 
 // TwoFactorRecoveryCodes handles POST /api/profile/two-factor/recovery-codes.
 func (h *Handlers) TwoFactorRecoveryCodes() http.Handler {
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	return h.withConfig(func(w http.ResponseWriter, r *http.Request) {
 		_, u, ok := h.requireAuth(w, r, true)
 		if !ok {
 			return
@@ -272,7 +276,7 @@ func (h *Handlers) TwoFactorRecoveryCodes() http.Handler {
 			return
 		}
 		wr := fgauth.WebRequest(r.Context())
-		if wr == nil || h.users == nil || !h.cfg.TwoFactor.Enabled {
+		if wr == nil || h.users == nil || !h.requestConfig(r.Context()).TwoFactor.Enabled {
 			writeErr(w, http.StatusNotImplemented, "two_factor_unavailable", "Two-factor authentication is not available.")
 			return
 		}
@@ -283,7 +287,7 @@ func (h *Handlers) TwoFactorRecoveryCodes() http.Handler {
 		}
 		codes := h.loadRecoveryCodes(r.Context(), u.ID)
 		writeJSON(w, http.StatusOK, map[string]any{"recoveryCodes": codes})
-	})
+	}, twoFactorGate)
 }
 
 func (h *Handlers) loadRecoveryCodes(ctx context.Context, userID string) []string {
@@ -299,9 +303,9 @@ func (h *Handlers) loadRecoveryCodes(ctx context.Context, userID string) []strin
 
 // ForgotPassword handles POST /api/auth/forgot-password.
 func (h *Handlers) ForgotPassword() http.Handler {
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	return h.withConfig(func(w http.ResponseWriter, r *http.Request) {
 		wr := fgauth.WebRequest(r.Context())
-		if wr == nil || h.users == nil || !h.cfg.PasswordReset.Enabled {
+		if wr == nil || h.users == nil || !h.requestConfig(r.Context()).PasswordReset.Enabled {
 			writeErr(w, http.StatusNotImplemented, "password_reset_unavailable", "Password reset is not available.")
 			return
 		}
@@ -332,14 +336,14 @@ func (h *Handlers) ForgotPassword() http.Handler {
 			"ok":      true,
 			"message": "If an account matches that email, a password reset link has been sent.",
 		})
-	})
+	}, passwordResetGate)
 }
 
 // ResetPassword handles POST /api/auth/reset-password.
 func (h *Handlers) ResetPassword() http.Handler {
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	return h.withConfig(func(w http.ResponseWriter, r *http.Request) {
 		wr := fgauth.WebRequest(r.Context())
-		if wr == nil || h.users == nil || !h.cfg.PasswordReset.Enabled {
+		if wr == nil || h.users == nil || !h.requestConfig(r.Context()).PasswordReset.Enabled {
 			writeErr(w, http.StatusNotImplemented, "password_reset_unavailable", "Password reset is not available.")
 			return
 		}
@@ -373,12 +377,12 @@ func (h *Handlers) ResetPassword() http.Handler {
 			return
 		}
 		writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
-	})
+	}, passwordResetGate)
 }
 
 // ProfilePassword handles POST /api/profile/password.
 func (h *Handlers) ProfilePassword() http.Handler {
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	return h.withConfig(func(w http.ResponseWriter, r *http.Request) {
 		_, u, ok := h.requireAuth(w, r, true)
 		if !ok {
 			return
@@ -432,12 +436,12 @@ func (h *Handlers) ProfilePassword() http.Handler {
 			csrf = sess.Token()
 		}
 		writeJSON(w, http.StatusOK, map[string]any{"ok": true, "csrf": csrf})
-	})
+	}, nil)
 }
 
 // ProfileEmail handles POST /api/profile/email.
 func (h *Handlers) ProfileEmail() http.Handler {
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	return h.withConfig(func(w http.ResponseWriter, r *http.Request) {
 		_, u, ok := h.requireAuth(w, r, true)
 		if !ok {
 			return
@@ -491,18 +495,18 @@ func (h *Handlers) ProfileEmail() http.Handler {
 			h.hooks.AfterEmailChange(r.Context(), u, email)
 		}
 		writeJSON(w, http.StatusOK, map[string]any{"ok": true, "email": email})
-	})
+	}, nil)
 }
 
 // VerificationSend handles POST /api/auth/email/verification-notification.
 func (h *Handlers) VerificationSend() http.Handler {
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	return h.withConfig(func(w http.ResponseWriter, r *http.Request) {
 		_, u, ok := h.requireAuth(w, r, true)
 		if !ok {
 			return
 		}
 		wr := fgauth.WebRequest(r.Context())
-		if wr == nil || h.users == nil || !h.cfg.EmailVerification.Enabled {
+		if wr == nil || h.users == nil || !h.requestConfig(r.Context()).EmailVerification.Enabled {
 			writeErr(w, http.StatusNotImplemented, "email_verification_unavailable", "Email verification is not available.")
 			return
 		}
@@ -518,18 +522,18 @@ func (h *Handlers) VerificationSend() http.Handler {
 			return
 		}
 		writeJSON(w, http.StatusOK, map[string]any{"ok": true, "verified": u.HasVerifiedEmail()})
-	})
+	}, emailVerificationGate)
 }
 
 // VerifyEmail handles GET /api/auth/email/verify/{id}/{hash} (named
 // "verification.verify").
 func (h *Handlers) VerifyEmail() http.Handler {
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	return h.withConfig(func(w http.ResponseWriter, r *http.Request) {
 		if _, _, ok := h.requireAuth(w, r, false); !ok {
 			return
 		}
 		wr := fgauth.WebRequest(r.Context())
-		if wr == nil || h.users == nil || !h.cfg.EmailVerification.Enabled {
+		if wr == nil || h.users == nil || !h.requestConfig(r.Context()).EmailVerification.Enabled {
 			writeErr(w, http.StatusNotImplemented, "email_verification_unavailable", "Email verification is not available.")
 			return
 		}
@@ -547,5 +551,5 @@ func (h *Handlers) VerifyEmail() http.Handler {
 			return
 		}
 		writeJSON(w, http.StatusOK, map[string]any{"ok": true, "verified": true})
-	})
+	}, emailVerificationGate)
 }

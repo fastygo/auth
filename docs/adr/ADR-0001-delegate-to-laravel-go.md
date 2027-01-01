@@ -612,3 +612,27 @@ Option 2, rejected: clearing the stored hash before every remember login would m
 token. It is simpler, but it signs out the user's other remembered devices, and clearing before `Attempt` would
 require care so that a failed or pending two-factor login does not revoke existing cookies. It also would not by
 itself fix the cookie reissued after a password change or a two-factor change.
+
+## Per-request handler configuration (2027-01-01)
+
+`handlers.Hooks.ConfigFor func(r *http.Request) (config.Config, error)` resolves the configuration once per request.
+When nil, the static configuration passed to `handlers.New` applies and routes are mounted as before. The host caches
+configurations itself.
+
+With the hook set, `Mount` and `Handler` always mount the 2FA, password reset, and email verification routes. Each
+request checks the resolved configuration and returns 501 with `two_factor_unavailable`,
+`password_reset_unavailable`, or `email_verification_unavailable` when the feature is disabled. Remember-me has no
+separate route: as before, a login that requests it succeeds without a remember cookie when it is disabled.
+
+The login identifier and the password-confirmation window are passed through the request context
+(`auth.WithLoginIdentifier`, `auth.WithPasswordConfirmation`), so concurrent requests do not write to the shared
+`Users` provider. `Hooks.IdleTimeout` and `Hooks.ConfirmTTL` still override the resolved values when positive.
+`handlers.IdleMiddleware()` applies the resolved idle timeout to other routes of the host; the routes of `handlers`
+apply it themselves.
+
+A `ConfigFor` error returns 500 with the generic `internal` error and does not expose details.
+`Handlers.Config()`, `Handlers.IdleTimeout()`, and `Handlers.ConfirmTTL()` continue to describe the static
+configuration.
+
+Open item: social providers and `social.linkByVerifiedEmail` are static and come from `handlers.New`. Per-tenant
+social providers and per-tenant linking rules are not implemented in this step.

@@ -148,7 +148,11 @@ func (p *Users) FindForLogin(ctx context.Context, login string) (*User, error) {
 	if err != nil || u != nil {
 		return u, err
 	}
-	if p.LoginIdentifier == "email" {
+	identifier := p.LoginIdentifier
+	if override, ok := ctx.Value(loginIdentifierKey{}).(string); ok {
+		identifier = override
+	}
+	if identifier == "email" {
 		return nil, nil
 	}
 	return p.one(ctx, "name = ?", login)

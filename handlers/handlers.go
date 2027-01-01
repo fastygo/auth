@@ -66,6 +66,11 @@ type AuditEvent struct {
 // Hooks customizes host-specific behavior without importing fastygo/core.
 // Every field is optional.
 type Hooks struct {
+	// ConfigFor optionally resolves the configuration for each request, for
+	// example per tenant. When nil, the static configuration passed to New is
+	// used. The host is responsible for caching. Social providers remain those
+	// passed to New.
+	ConfigFor func(r *http.Request) (config.Config, error)
 	// Dev is reported as "dev" in /api/auth/options. When false,
 	// cfg.DevSeed.Enabled is used.
 	Dev bool
@@ -212,8 +217,8 @@ func (h *Handlers) audit(ctx context.Context, level, msg string, fields map[stri
 	}
 }
 
-func (h *Handlers) loginLimit() rate.Limit {
-	n := h.cfg.Throttle.LoginPerMinute
+func loginLimitFor(cfg config.Config) rate.Limit {
+	n := cfg.Throttle.LoginPerMinute
 	if n <= 0 {
 		n = 5
 	}
@@ -299,7 +304,7 @@ func (h *Handlers) currentSession(r *http.Request) (*session.Session, *fgauth.Us
 	if u == nil {
 		return nil, nil, false
 	}
-	if !fgauth.CheckIdle(sess, h.now(), h.IdleTimeout()) {
+	if !fgauth.CheckIdle(sess, h.now(), h.idleTimeoutFor(h.requestConfig(ctx))) {
 		if wr := fgauth.WebRequest(ctx); wr != nil {
 			_ = lgauth.Logout(wr)
 		}
@@ -354,7 +359,7 @@ func (h *Handlers) buildMe(r *http.Request, sess *session.Session, u *fgauth.Use
 
 // AuthOptions handles GET /api/auth/options.
 func (h *Handlers) AuthOptions() http.Handler {
-	return http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+	return h.withConfig(func(w http.ResponseWriter, r *http.Request) {
 		names := []string{}
 		if h.users != nil {
 			names = append(names, "local")
@@ -362,18 +367,18 @@ func (h *Handlers) AuthOptions() http.Handler {
 		writeJSON(w, http.StatusOK, map[string]any{
 			"password":      names,
 			"redirect":      h.hooks.Redirect,
-			"dev":           h.hooks.Dev || h.cfg.DevSeed.Enabled,
-			"remember":      h.users != nil && h.cfg.Remember.Enabled,
-			"twoFactor":     h.users != nil && h.cfg.TwoFactor.Enabled,
-			"passwordReset": h.users != nil && h.cfg.PasswordReset.Enabled,
+			"dev":           h.hooks.Dev || h.requestConfig(r.Context()).DevSeed.Enabled,
+			"remember":      h.users != nil && h.requestConfig(r.Context()).Remember.Enabled,
+			"twoFactor":     h.users != nil && h.requestConfig(r.Context()).TwoFactor.Enabled,
+			"passwordReset": h.users != nil && h.requestConfig(r.Context()).PasswordReset.Enabled,
 			"social":        h.SocialProviders(),
 		})
-	})
+	}, nil)
 }
 
 // Login handles POST /api/auth/login.
 func (h *Handlers) Login() http.Handler {
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	return h.withConfig(func(w http.ResponseWriter, r *http.Request) {
 		wr := fgauth.WebRequest(r.Context())
 		if wr == nil || h.users == nil {
 			writeErr(w, http.StatusForbidden, "disabled", "Sign-in is not configured.")
@@ -393,8 +398,16 @@ func (h *Handlers) Login() http.Handler {
 		if login == "" {
 			login = strings.TrimSpace(body.Email)
 		}
-		remember := body.Remember && h.cfg.Remember.Enabled
-		if err := lgauth.AttemptThrottled(wr, login, body.Password, remember, h.loginLimit()); err != nil {
+		remember := body.Remember && h.requestConfig(r.Context()).Remember.Enabled
+		attempt := wr
+		if h.dynamicConfig() {
+			attempt = wr.WithContext(fgauth.WithLoginIdentifier(wr.Context(), h.requestConfig(r.Context()).Login.Identifier))
+		}
+		err := lgauth.AttemptThrottled(attempt, login, body.Password, remember, loginLimitFor(h.requestConfig(r.Context())))
+		if err == nil || errors.Is(err, lgauth.ErrTwoFactorRequired) {
+			wr = attempt
+		}
+		if err != nil {
 			if errors.Is(err, lgauth.ErrTwoFactorRequired) {
 				writeJSON(w, http.StatusAccepted, map[string]any{"twoFactorRequired": true})
 				return
@@ -407,7 +420,7 @@ func (h *Handlers) Login() http.Handler {
 			return
 		}
 		h.finishSignedIn(w, r, wr, http.StatusUnauthorized, "invalid_credentials", "These credentials do not match.")
-	})
+	}, nil)
 }
 
 func (h *Handlers) finishSignedIn(w http.ResponseWriter, r *http.Request, wr *web.Request, missingStatus int, missingCode, missingMsg string) {
@@ -439,7 +452,7 @@ func (h *Handlers) finishSignedIn(w http.ResponseWriter, r *http.Request, wr *we
 
 // Logout handles POST /api/auth/logout.
 func (h *Handlers) Logout() http.Handler {
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	return h.withConfig(func(w http.ResponseWriter, r *http.Request) {
 		if wr := fgauth.WebRequest(r.Context()); wr != nil {
 			_ = lgauth.Logout(wr)
 		}
@@ -447,12 +460,12 @@ func (h *Handlers) Logout() http.Handler {
 			h.hooks.AfterLogout(r.Context())
 		}
 		writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
-	})
+	}, nil)
 }
 
 // Me handles GET /api/auth/me.
 func (h *Handlers) Me() http.Handler {
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	return h.withConfig(func(w http.ResponseWriter, r *http.Request) {
 		sess, u, ok := h.currentSession(r)
 		if !ok {
 			writeErr(w, http.StatusUnauthorized, "unauthenticated", "Sign in to continue.")
@@ -464,5 +477,5 @@ func (h *Handlers) Me() http.Handler {
 			return
 		}
 		writeJSON(w, http.StatusOK, me)
-	})
+	}, nil)
 }

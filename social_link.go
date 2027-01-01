@@ -65,7 +65,11 @@ func (p *Users) requireSocialConfirmation(ctx context.Context) (*User, error) {
 	if sessionFrom(ctx) == nil {
 		return nil, ErrNoSession
 	}
-	if err := RequirePasswordConfirmed[User](ctx, p.PasswordConfirmationWithin, time.Now()); err != nil {
+	within := p.PasswordConfirmationWithin
+	if override, ok := ctx.Value(confirmationWindowKey{}).(confirmationWindow); ok {
+		within = override.within
+	}
+	if err := RequirePasswordConfirmed[User](ctx, within, time.Now()); err != nil {
 		if errors.Is(err, ErrPasswordConfirmationRequired) {
 			return nil, confirmedRequiredError{}
 		}
