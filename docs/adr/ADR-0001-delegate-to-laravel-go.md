@@ -507,3 +507,63 @@ When switching `fastygo/core` over to `fastygo/auth` A9:
 - `panel/panel.go` (`handleAuthOptions`, `handleLogin`, `handleLogout`, `handleMe`): replace with `handlers.Handlers` (`AuthOptions`, `Login`, `Logout`, `Me`) using `Hooks.AfterLogin` (clear `panel.*` impersonation keys, resolve tenant) and `Hooks.BuildMe` (panel `me` payload with `can`, `tenancy`, `locales`, `themes`, `banners`).
 - `panel/r7_platform.go` (`handleProfilePassword`, `handleProfileEmail`): replace with `handlers.Handlers` (`ProfilePassword`, `ProfileEmail`) using `Hooks.ChangePassword`, `Hooks.ChangeEmail`, and `Hooks.AfterEmailChange` (for `meta.PutProfile`).
 - `panel/authschema`: drop core's embedded copy of `auth.config.schema.json` and import `schema.JSON` from `github.com/fastygo/auth/schema`.
+
+## A10: CLI constructor parity (2027-01-01)
+
+`cmd/fastygo-auth` (binary `fastygo-auth`) is a second shell over the same library as the temporary AdminitY auth constructor in fastygo/core `e9cdc8e`. The command implementation is `internal/cli` and uses only the standard library. Both shells call `config.Load`, `config.Marshal` and `export.Build`.
+
+### Constructor capabilities
+
+The constructor API is admin-only under `/admin/api/auth-constructor`:
+
+| Constructor | Behavior | CLI |
+|---|---|---|
+| `GET /admin/api/auth-constructor` | Returns `config`, `canonical`, `stored`, `schema`, `temporary: true`. Defaults when nothing is stored. | `init` writes a canonical profile. `get` reads one key. `schema` prints `schema.JSON`. |
+| Form fields | Every schema property except `version`: booleans, enums, integers, lists, and social providers. | `set key=value` and `get key` with the same dotted paths. |
+| Add / remove provider | UI appends a builtin or OIDC provider, or removes one by index. | `set social.providers='[...]'` replaces the array. `set social.providers.N.field=value` edits one field. |
+| `POST .../validate` | 422 `validation` with `err.Error()` from `config.Load`. Success returns `valid`, `config`, `canonical`. | `validate` prints the canonical form, or the same message on stderr, exit 1. |
+| `PUT ...` save | Admin plus recent password confirmation. Stores canonical JSON in `app_settings`. | No stored server state. `set` and `init` write a local canonical file. |
+| `POST .../export` | JSON object `canonical`, `manifest`, `paths`, `tree`, encoded by `json.NewEncoder` (HTML escaping, trailing newline). | `export --json` via `export.ConstructorJSON`. |
+| `GET .../export.zip` | Zip of the tree: sorted paths, Deflate, modified 1980-01-01 UTC. | `export --zip` via `Tree.Zip()`. |
+| Preview tree and manifest | UI lists paths and shows file contents and the manifest. | `export --out dir` writes the tree, including `auth.export.json`. |
+| Drift | Not a constructor action. | `check --dir` compares files and `configSha256`. |
+
+Admin checks, CSRF and password confirmation stay in the panel. The CLI writes local files and does not authenticate.
+
+### Form keys
+
+`login.identifier`, `remember.enabled`, `remember.lifetimeDays`, `throttle.loginPerMinute`, `throttle.twoFactorPerMinute`, `passwordConfirmation.withinMinutes`, `idleTimeout.minutes`, `devSeed.enabled`, `twoFactor.enabled`, `emailVerification.enabled`, `emailVerification.linkLifetimeMinutes`, `passwordReset.enabled`, `passwordReset.linkLifetimeMinutes`, `apiTokens.enabled`, `apiTokens.defaultScopes`, `apiTokens.defaultExpiryDays`, `apiTokens.tenantColumn`, `apiTokens.revokedColumn`, `session.driver`, `session.lifetimeMinutes`, `session.expireOnClose`, `hash.driver`, `hash.rounds`, `social.linkByVerifiedEmail`, `social.providers`, and `social.providers.N` fields `name`, `kind`, `clientIdEnv`, `clientSecretEnv`, `redirectUrl`, `scopes`, `issuer`, `authorizeUrl`, `tokenUrl`, `userinfoUrl`. `version` cannot be changed.
+
+### Validation messages
+
+`validate` and `set` return the `config` package error text, which the constructor returns unchanged:
+
+- `config: version must be 1`
+- `config: login.identifier must be email or emailOrName`
+- `config: remember.lifetimeDays must be between 1 and 400`
+- `config: throttle.loginPerMinute must be at least 1`
+- `config: throttle.twoFactorPerMinute is fixed at 5 in Laravel Go v0.7.0`
+- `config: passwordConfirmation.withinMinutes must be at least 1`
+- `config: idleTimeout.minutes must be at least 0`
+- `config: emailVerification.linkLifetimeMinutes is fixed at 60 in Laravel Go v0.7.0`
+- `config: passwordReset.linkLifetimeMinutes is fixed at 60 in Laravel Go v0.7.0`
+- `config: apiTokens.defaultExpiryDays must be at least 0`
+- `config: apiTokens.defaultScopes must not be empty`
+- `config: apiTokens.defaultScopes: unknown scope ...`
+- `config: apiTokens.defaultScopes: duplicate scope ...`
+- `config: session.driver must be cookie, file, database, redis or memory`
+- `config: session.lifetimeMinutes must be at least 1`
+- `config: hash.driver must be bcrypt`
+- `config: hash.rounds must be between 4 and 31`
+- social provider name, duplicate, environment name, redirect, kind, builtin, endpoint and scope messages
+- `config: unknown key "..."`, type errors, and JSON syntax errors, all prefixed with `config: `
+
+### Zip API for fastygo/core
+
+The zip writer lived in core as `authConstructorZip`. The same algorithm is now `export.Tree.WriteZip(w)` and `export.Tree.Zip()`: sorted paths, Deflate, modification time 1980-01-01 UTC. `archive/zip` also writes the extended timestamp extra field derived from that fixed time, and leaves the default file mode, exactly as the constructor writer does.
+
+Replacement for Grok Bot, in core `panel/auth_constructor.go`: delete `authConstructorZip` and call `tree.Zip()` from `handleAuthConstructorZip`. The export JSON body can be replaced by `export.ConstructorJSON(tree, canonical)`. This repository does not change core.
+
+### Not verified
+
+The constructor HTTP responses were not fetched from a running AdminitY panel. Byte parity is checked against the constructor writer and encoder reproduced in tests from core `e9cdc8e`, without importing core.

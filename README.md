@@ -94,3 +94,32 @@ Golden files are under `testdata/export/`. Run `go test ./export -update` to rew
 - `export.Build` now mounts the real `handlers` instead of 501 placeholders.
 
 See ADR-0001, section A9, for the full route table and the `fastygo/core` migration map.
+
+## A10: CLI
+
+`fastygo-auth` is the command-line shell over the same library as the AdminitY auth constructor. Both produce byte-identical exports.
+
+Install:
+
+```sh
+go install github.com/fastygo/auth/cmd/fastygo-auth@latest
+```
+
+Examples:
+
+```sh
+fastygo-auth init --profile adminity -o auth.config.json
+fastygo-auth validate auth.config.json
+fastygo-auth set auth.config.json twoFactor.enabled=true session.driver=database
+fastygo-auth get auth.config.json login.identifier
+fastygo-auth schema > auth.config.schema.json
+fastygo-auth export auth.config.json --out ./auth-export
+fastygo-auth export auth.config.json --zip auth-export.zip
+fastygo-auth export auth.config.json --json
+fastygo-auth check auth.config.json --dir ./auth-export
+fastygo-auth version
+```
+
+Use `-` as the file name to read the configuration from standard input. Exit codes: 0 success, 1 validation error or failed check, 2 usage error.
+
+`export --zip` writes `Tree.Zip()`. `export --json` writes the constructor export response (`export.ConstructorJSON`). See ADR-0001, section A10.

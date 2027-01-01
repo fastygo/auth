@@ -1,0 +1,23 @@
+fastygo-auth edits auth.config.json and exports the auth file tree.
+
+Usage:
+  fastygo-auth <command> [arguments]
+
+Commands:
+  init      Write a canonical auth.config.json from a profile
+  validate  Check an auth.config.json and print its canonical form
+  set       Change dotted keys and write the canonical form
+  get       Print one dotted key
+  schema    Print the auth.config.json JSON Schema
+  export    Build the export tree as a directory, a zip, or JSON
+  check     Verify a written export against auth.export.json
+  version   Print the fastygo-auth version
+  help      Show this help
+
+Run "fastygo-auth help <command>" for the options of one command.
+Use "-" as a file name to read the configuration from standard input.
+
+Exit codes:
+  0  success
+  1  validation error, or a failed check
+  2  usage error
