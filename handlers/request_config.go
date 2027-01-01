@@ -62,8 +62,6 @@ func (h *Handlers) resolveConfig(w http.ResponseWriter, r *http.Request) (*http.
 			return r, false
 		}
 	}
-	// Social providers remain the ones configured in New.
-	cfg.Social = h.cfg.Social
 	ctx := context.WithValue(r.Context(), requestConfigKey{}, requestConfig{owner: h, cfg: cfg})
 	ctx = fgauth.WithPasswordConfirmation(ctx, h.confirmTTLFor(cfg))
 	if wr := fgauth.WebRequest(ctx); wr != nil {

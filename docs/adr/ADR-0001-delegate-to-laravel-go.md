@@ -634,5 +634,55 @@ A `ConfigFor` error returns 500 with the generic `internal` error and does not e
 `Handlers.Config()`, `Handlers.IdleTimeout()`, and `Handlers.ConfirmTTL()` continue to describe the static
 configuration.
 
-Open item: social providers and `social.linkByVerifiedEmail` are static and come from `handlers.New`. Per-tenant
-social providers and per-tenant linking rules are not implemented in this step.
+This left per-tenant social providers as an open item, which is addressed in the next section within the limits of Laravel Go v0.7.0.
+
+## Per-tenant social providers (2027-01-01)
+
+### Tenant resolution before login
+
+Resolving the tenant before login is the host's responsibility. `ConfigFor` receives the raw `*http.Request`, so the
+host can resolve the tenant by Host, subdomain, path or header before any session exists. The first login then uses
+that tenant's configuration, including `login.identifier` and remember-me settings. The host must validate any
+client-supplied tenant value, such as a header, before trusting it.
+
+### Per-tenant social providers
+
+When `ConfigFor` is set, social redirect, callback, status, connect and options use the request configuration's
+`social.providers`. They are built with `BuildSocialProviders(cfg.Social.Providers, env)`, and
+`social.linkByVerifiedEmail` also comes from that configuration. The credential lookup is `Hooks.SocialEnv`; when it is
+nil, the lookup of the providers passed to `handlers.New` is used, falling back to `os.Getenv`. Credentials are read
+when a login or callback runs and are not cached. When `ConfigFor` is nil, the static providers passed to
+`handlers.New` remain in use. The methods `SocialEnabled`, `SocialProviders` and `HasSocialProvider` describe the
+static providers.
+
+Built providers are cached by the SHA-256 hash of the canonical `config.Marshal` output in a mutex-protected LRU map
+of at most 64 configurations. The least recently used entry is evicted. A configuration that cannot be hashed or built
+makes these endpoints return a generic 500 error.
+
+**Laravel Go v0.7.0 limit.** `social.Redirect` and `social.User` take only a provider name.
+`social.RedirectWith` and `social.UserWith` accept a per-call `social.Options` with the client ID, client secret,
+redirect URI and additional scopes. The provider itself is still looked up by name: the built-in Google, GitHub and
+Microsoft providers, or a custom provider registered at startup through `laravel.Options.SocialProviders` or
+`Registrar.SocialProvider`. `social.OAuth2` has no public method that runs an OAuth flow directly.
+
+Therefore Google, GitHub and Microsoft support per-tenant enablement, credentials, redirect URIs and additional
+scopes. Microsoft's tenant (`config.Social.MicrosoftTenant`) and GitHub Enterprise (`config.Social.GitHubURL`)
+remain application-wide. A custom OIDC provider can use per-tenant credentials and redirect URI only if it has the
+same name, endpoints, issuer and scopes as a custom provider passed to `handlers.New`, which the host must register
+at startup. Any other custom provider is omitted from that tenant's options and status, and its redirect and connect
+requests fail as not configured, so its credentials are not sent to another provider's endpoints. Fully per-tenant
+custom OIDC endpoints require a change to Laravel Go; this package does not implement a separate OAuth flow. Different
+tenants can use distinct custom provider names registered at startup.
+
+**Callback binding.** Redirects for login and connecting an account store a binding in the session. It covers the
+canonical configuration hash, the OAuth state, and the tenant identifier returned by `Hooks.TenantFor`. If
+`TenantFor` is nil, the request Host is used instead. A callback in a different tenant context, or after the
+configuration changed, is rejected with `social_invalid_state` before the authorization code is exchanged.
+Multi-tenant hosts should set `TenantFor` to the same tenant resolution used by `ConfigFor`: configuration has no
+tenant identifier, and several tenants on one Host with identical configurations cannot otherwise be distinguished.
+Redirects started before upgrading have no binding and must be started again.
+
+**Callback routes.** With `ConfigFor`, `Mount` also mounts the default `/auth/{provider}/callback` paths for Google,
+GitHub and Microsoft. `{prefix}/api/auth/social/{provider}/callback` is always mounted and serves every provider.
+Other custom callback paths are mounted only for the static providers, or must be mounted by the host with
+`SocialCallbackFor`.

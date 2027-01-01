@@ -190,7 +190,11 @@ func (h *Handlers) SocialRedirect() http.Handler {
 		w.Header().Set("Cache-Control", "no-store")
 		provider := r.PathValue("provider")
 		wr := fgauth.WebRequest(r.Context())
-		if !h.HasSocialProvider(provider) || h.users == nil {
+		sp, ok := h.requireSocial(w, r)
+		if !ok {
+			return
+		}
+		if !sp.has(provider) || h.users == nil {
 			h.socialRedirectError(w, r, false, social.ErrNotConfigured)
 			return
 		}
@@ -198,16 +202,28 @@ func (h *Handlers) SocialRedirect() http.Handler {
 			h.socialRedirectError(w, r, false, fgauth.ErrNoSession)
 			return
 		}
-		if _, err := h.social.Options(social.Provider(provider)); err != nil {
+		if _, err := sp.providers.Options(social.Provider(provider)); err != nil {
 			h.logError("social provider credentials", err)
 			h.socialRedirectError(w, r, false, social.ErrNotConfigured)
 			return
 		}
-		location, err := finishSocialResponse(wr, h.social.Redirect(wr, social.Provider(provider)))
+		var binding string
+		if h.dynamicConfig() {
+			wr.Session().Forget(socialBindingKey(provider))
+			var err error
+			binding, err = h.socialBindingFor(r, sp)
+			if err != nil {
+				h.logError("resolve social tenant", err)
+				writeErr(w, http.StatusInternalServerError, "internal", "Something went wrong.")
+				return
+			}
+		}
+		location, err := finishSocialResponse(wr, sp.providers.Redirect(wr, social.Provider(provider)))
 		if err != nil {
 			h.socialRedirectError(w, r, false, err)
 			return
 		}
+		h.bindSocial(wr, provider, binding, location)
 		http.Redirect(w, r, location, http.StatusFound)
 	}, nil)
 }
@@ -230,7 +246,19 @@ func (h *Handlers) SocialCallbackFor(name string) http.Handler {
 func (h *Handlers) finishSocialCallback(w http.ResponseWriter, r *http.Request, name string) {
 	w.Header().Set("Cache-Control", "no-store")
 	wr := fgauth.WebRequest(r.Context())
-	if !h.HasSocialProvider(name) || h.users == nil {
+	sp, ok := h.requireSocial(w, r)
+	if !ok {
+		return
+	}
+	if h.dynamicConfig() && wr != nil && wr.HasSession() && !sp.has(name) && wr.Session().Has(socialBindingKey(name)) {
+		link := fgauth.IsSocialLinkCallback(wr, social.Provider(name))
+		h.checkSocialBinding(r, wr, name, sp, false)
+		wr.Session().Forget(socialBindingKey(name))
+		fgauth.ForgetSocialLink(wr, social.Provider(name))
+		h.socialRedirectError(w, r, link, social.ErrInvalidState)
+		return
+	}
+	if !sp.has(name) || h.users == nil {
 		h.socialRedirectError(w, r, false, social.ErrNotConfigured)
 		return
 	}
@@ -240,6 +268,12 @@ func (h *Handlers) finishSocialCallback(w http.ResponseWriter, r *http.Request, 
 	}
 	provider := social.Provider(name)
 	link := fgauth.IsSocialLinkCallback(wr, provider)
+	if h.dynamicConfig() {
+		if err := h.checkSocialBinding(r, wr, name, sp, false); err != nil {
+			h.socialRedirectError(w, r, link, err)
+			return
+		}
+	}
 	if link {
 		sess, u, ok := h.currentSession(r)
 		if !ok {
@@ -258,9 +292,13 @@ func (h *Handlers) finishSocialCallback(w http.ResponseWriter, r *http.Request, 
 			return
 		}
 	}
-	u, err := h.users.SocialCallback(wr, h.social, provider, fgauth.SocialLoginOptions{
+	if err := h.checkSocialBinding(r, wr, name, sp, true); err != nil {
+		h.socialRedirectError(w, r, link, err)
+		return
+	}
+	u, err := h.users.SocialCallback(wr, sp.providers, provider, fgauth.SocialLoginOptions{
 		DisableRegistration: !h.hooks.AllowSocialRegistration,
-		LinkByVerifiedEmail: h.cfg.Social.LinkByVerifiedEmail,
+		LinkByVerifiedEmail: h.requestConfig(r.Context()).Social.LinkByVerifiedEmail,
 	})
 	if link {
 		if err != nil {
@@ -313,6 +351,10 @@ func (h *Handlers) SocialStatus() http.Handler {
 			writeSocialError(w, fgauth.ErrNotAuthenticated)
 			return
 		}
+		sp, ok := h.requireSocial(w, r)
+		if !ok {
+			return
+		}
 		fresh, err := h.users.Find(r.Context(), u.ID)
 		if err != nil {
 			h.logError("find user for social status", err)
@@ -331,7 +373,7 @@ func (h *Handlers) SocialStatus() http.Handler {
 		writeJSON(w, http.StatusOK, map[string]any{
 			"linked":    linked,
 			"label":     label,
-			"providers": h.SocialProviders(),
+			"providers": sp.list(),
 		})
 	}, nil)
 }
@@ -353,7 +395,11 @@ func (h *Handlers) SocialConnect() http.Handler {
 			return
 		}
 		name := r.PathValue("provider")
-		if !h.HasSocialProvider(name) || h.users == nil {
+		sp, ok := h.requireSocial(w, r)
+		if !ok {
+			return
+		}
+		if !sp.has(name) || h.users == nil {
 			writeSocialError(w, social.ErrNotConfigured)
 			return
 		}
@@ -361,12 +407,23 @@ func (h *Handlers) SocialConnect() http.Handler {
 			return
 		}
 		provider := social.Provider(name)
-		if _, err := h.social.Options(provider); err != nil {
+		if _, err := sp.providers.Options(provider); err != nil {
 			h.logError("social provider credentials", err)
 			writeSocialError(w, social.ErrNotConfigured)
 			return
 		}
-		location, err := finishSocialResponse(wr, h.users.LinkSocialRedirect(wr, h.social, provider))
+		var binding string
+		if h.dynamicConfig() {
+			wr.Session().Forget(socialBindingKey(name))
+			var err error
+			binding, err = h.socialBindingFor(r, sp)
+			if err != nil {
+				h.logError("resolve social tenant", err)
+				writeErr(w, http.StatusInternalServerError, "internal", "Something went wrong.")
+				return
+			}
+		}
+		location, err := finishSocialResponse(wr, h.users.LinkSocialRedirect(wr, sp.providers, provider))
 		if err != nil {
 			if MapSocialError(err).Status >= 500 {
 				h.logError("social link failed", err)
@@ -374,6 +431,7 @@ func (h *Handlers) SocialConnect() http.Handler {
 			writeSocialError(w, err)
 			return
 		}
+		h.bindSocial(wr, name, binding, location)
 		writeJSON(w, http.StatusOK, map[string]string{"url": location})
 	}, nil)
 }

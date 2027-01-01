@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	fgauth "github.com/fastygo/auth"
+	"github.com/fastygo/auth/config"
 	"go.laravel.com/routing"
 	"go.laravel.com/web"
 )
@@ -70,9 +71,20 @@ func Mount(r *routing.Router, h *Handlers, mw ...web.Middleware) {
 	r.Post(base+"/api/profile/social/{provider}/connect", buf(h.SocialConnect())).Middleware(mw...)
 	r.Post(base+"/api/profile/social/disconnect", buf(h.SocialDisconnect())).Middleware(mw...)
 
-	if h.SocialEnabled() {
+	if h.SocialEnabled() || h.dynamicConfig() {
 		seen := []string{}
-		for _, sp := range h.cfg.Social.Providers {
+		mountProviders := []config.SocialProvider{}
+		if h.SocialEnabled() {
+			mountProviders = append(mountProviders, h.cfg.Social.Providers...)
+		}
+		if h.dynamicConfig() {
+			// Builtin providers need no framework registration, so mount their
+			// default callback paths for any tenant configuration.
+			for _, name := range []string{"google", "github", "microsoft"} {
+				mountProviders = append(mountProviders, config.SocialProvider{Name: name})
+			}
+		}
+		for _, sp := range mountProviders {
 			p := "/auth/" + sp.Name + "/callback"
 			if sp.RedirectURL != "" {
 				u, err := url.Parse(sp.RedirectURL)

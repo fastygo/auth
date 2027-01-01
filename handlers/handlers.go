@@ -68,9 +68,18 @@ type AuditEvent struct {
 type Hooks struct {
 	// ConfigFor optionally resolves the configuration for each request, for
 	// example per tenant. When nil, the static configuration passed to New is
-	// used. The host is responsible for caching. Social providers remain those
-	// passed to New.
+	// used. The host is responsible for caching. The host must resolve the
+	// tenant before login, for example by Host, subdomain, path or header.
 	ConfigFor func(r *http.Request) (config.Config, error)
+	// TenantFor optionally returns the tenant identifier of a request. When
+	// ConfigFor is set, social callbacks must come from the same tenant that
+	// started the redirect. When TenantFor is nil, the callback is bound to the
+	// request Host. Both modes also bind it to the canonical configuration.
+	TenantFor func(r *http.Request) (string, error)
+	// SocialEnv optionally looks up credentials for providers built from
+	// per-request configurations. When nil, the lookup of the providers passed
+	// to New is used, or os.Getenv.
+	SocialEnv func(string) string
 	// Dev is reported as "dev" in /api/auth/options. When false,
 	// cfg.DevSeed.Enabled is used.
 	Dev bool
@@ -138,6 +147,8 @@ type Handlers struct {
 	social *fgauth.SocialProviders
 	prefix string
 	hooks  Hooks
+
+	socialCache *socialCache
 }
 
 // New constructs a Handlers set from users, cfg, optional social providers,
@@ -149,11 +160,12 @@ func New(users *fgauth.Users, cfg config.Config, social *fgauth.SocialProviders,
 		prefix = "/" + prefix
 	}
 	h := &Handlers{
-		users:  users,
-		cfg:    cfg,
-		social: social,
-		prefix: prefix,
-		hooks:  hooks,
+		users:       users,
+		cfg:         cfg,
+		social:      social,
+		prefix:      prefix,
+		hooks:       hooks,
+		socialCache: &socialCache{},
 	}
 	if users != nil {
 		if users.LoginIdentifier == "" && cfg.Login.Identifier != "" {
@@ -360,6 +372,10 @@ func (h *Handlers) buildMe(r *http.Request, sess *session.Session, u *fgauth.Use
 // AuthOptions handles GET /api/auth/options.
 func (h *Handlers) AuthOptions() http.Handler {
 	return h.withConfig(func(w http.ResponseWriter, r *http.Request) {
+		sp, ok := h.requireSocial(w, r)
+		if !ok {
+			return
+		}
 		names := []string{}
 		if h.users != nil {
 			names = append(names, "local")
@@ -371,7 +387,7 @@ func (h *Handlers) AuthOptions() http.Handler {
 			"remember":      h.users != nil && h.requestConfig(r.Context()).Remember.Enabled,
 			"twoFactor":     h.users != nil && h.requestConfig(r.Context()).TwoFactor.Enabled,
 			"passwordReset": h.users != nil && h.requestConfig(r.Context()).PasswordReset.Enabled,
-			"social":        h.SocialProviders(),
+			"social":        sp.list(),
 		})
 	}, nil)
 }

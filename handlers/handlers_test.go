@@ -76,6 +76,7 @@ func (c *captureTransport) Last() *mail.Email {
 
 type testClient struct {
 	t       *testing.T
+	auth    *handlers.Handlers
 	h       http.Handler
 	db      *sql.DB
 	users   *fgauth.Users
@@ -196,6 +197,7 @@ func newTestApp(t *testing.T, tg target, cfg config.Config, envMap map[string]st
 
 	return &testClient{
 		t:       t,
+		auth:    h,
 		h:       app,
 		db:      raw,
 		users:   users,
