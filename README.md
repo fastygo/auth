@@ -306,3 +306,7 @@ Redirects started before upgrading have no binding and must be started again.
 GitHub and Microsoft. `{prefix}/api/auth/social/{provider}/callback` is always mounted and serves every provider.
 Other custom callback paths are mounted only for the static providers, or must be mounted by the host with
 `SocialCallbackFor`.
+
+## License
+
+Apache License 2.0, the same as `fastygo/core` and `fastygo/server`. See [LICENSE](LICENSE).
