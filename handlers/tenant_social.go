@@ -34,10 +34,12 @@ type socialCache struct {
 }
 
 func (h *Handlers) socialOptions() config.Options {
+	o := h.social.SocialOptions()
 	if h.hooks.SocialEnvPrefix != "" {
-		return config.Options{SocialEnvPrefix: h.hooks.SocialEnvPrefix}
+		o.SocialEnvPrefix = h.hooks.SocialEnvPrefix
 	}
-	return h.social.SocialOptions()
+	o.AllowLoopbackHTTP = h.hooks.AllowLoopbackHTTP
+	return o
 }
 
 func canonicalConfigHash(cfg config.Config, options config.Options) (string, error) {

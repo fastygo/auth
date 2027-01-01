@@ -67,9 +67,9 @@ func TestSocialPolicy(t *testing.T) {
 		{name: "http rejected", change: func(p *config.SocialProvider) { p.TokenURL = "http://id.example.com/token" }, field: "social.providers[2].tokenUrl"},
 		{name: "http authorize rejected", change: func(p *config.SocialProvider) { p.AuthorizeURL = "http://id.example.com/authorize" }, field: "social.providers[2].authorizeUrl"},
 		{name: "http userinfo rejected", change: func(p *config.SocialProvider) { p.UserinfoURL = "http://10.0.0.1/userinfo" }, field: "social.providers[2].userinfoUrl"},
-		{name: "http localhost", change: func(p *config.SocialProvider) { p.TokenURL = "http://localhost:8080/token" }},
-		{name: "http ipv4 loopback", change: func(p *config.SocialProvider) { p.TokenURL = "http://127.0.0.1:8080/token" }},
-		{name: "http ipv6 loopback", change: func(p *config.SocialProvider) { p.TokenURL = "http://[::1]:8080/token" }},
+		{name: "http localhost", options: config.Options{AllowLoopbackHTTP: true}, change: func(p *config.SocialProvider) { p.TokenURL = "http://localhost:8080/token" }},
+		{name: "http ipv4 loopback", options: config.Options{AllowLoopbackHTTP: true}, change: func(p *config.SocialProvider) { p.TokenURL = "http://127.0.0.1:8080/token" }},
+		{name: "http ipv6 loopback", options: config.Options{AllowLoopbackHTTP: true}, change: func(p *config.SocialProvider) { p.TokenURL = "http://[::1]:8080/token" }},
 		{name: "localhost suffix", change: func(p *config.SocialProvider) { p.TokenURL = "http://localhost.example.com/token" }, field: "social.providers[2].tokenUrl"},
 		{name: "localhost userinfo", change: func(p *config.SocialProvider) { p.TokenURL = "http://localhost@example.com/token" }, field: "social.providers[2].tokenUrl"},
 		{name: "https userinfo", change: func(p *config.SocialProvider) { p.TokenURL = "https://user@example.com/token" }, field: "social.providers[2].tokenUrl"},
@@ -98,7 +98,7 @@ func TestSocialPolicy(t *testing.T) {
 			if tc.field != "" && built != nil {
 				t.Fatal("rejected providers were returned")
 			}
-			if tc.options.SocialEnvPrefix == "" {
+			if tc.options == (config.Options{}) {
 				_, err := BuildSocialProviders(cfg.Social.Providers, env)
 				requirePolicyError(t, err, tc.field)
 			}

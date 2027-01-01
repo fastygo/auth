@@ -81,7 +81,7 @@ func BuildSocialProvidersWithOptions(providers []config.SocialProvider, env func
 			if builtin {
 				return nil, fmt.Errorf("auth: social provider %q is a builtin provider", p.Name)
 			}
-			if err := config.ValidateSocialEndpoints(i, p); err != nil {
+			if err := config.ValidateSocialEndpointsWithOptions(i, p, options); err != nil {
 				return nil, fmt.Errorf("auth: %w", err)
 			}
 		default:
@@ -124,7 +124,7 @@ func (s *SocialProviders) client(p config.SocialProvider) (*lgconfig.OAuthClient
 		return nil, fmt.Errorf("auth: %w", err)
 	}
 	if p.Kind == "oidc" {
-		if err := config.ValidateSocialEndpoints(i, p); err != nil {
+		if err := config.ValidateSocialEndpointsWithOptions(i, p, s.options); err != nil {
 			return nil, fmt.Errorf("auth: %w", err)
 		}
 	}

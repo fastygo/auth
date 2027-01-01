@@ -83,7 +83,7 @@ func TestSocialLinkIntegration(t *testing.T) {
 					ClientIDEnv: "FASTYGO_AUTH_SOCIAL_FASTYGO_TEST_LINK_ID", ClientSecretEnv: "FASTYGO_AUTH_SOCIAL_FASTYGO_TEST_LINK_SECRET",
 					AuthorizeURL: srv.URL + "/authorize", TokenURL: srv.URL + "/token", UserinfoURL: srv.URL + "/userinfo"})
 			}
-			providers, err := auth.BuildSocialProviders(list, nil)
+			providers, err := auth.BuildSocialProvidersWithOptions(list, nil, authconfig.Options{AllowLoopbackHTTP: true})
 			if err != nil {
 				t.Fatal(err)
 			}

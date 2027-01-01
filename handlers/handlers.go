@@ -84,6 +84,11 @@ type Hooks struct {
 	// references in per-request configurations. When empty, the prefix of the
 	// providers passed to New is used, or the default prefix.
 	SocialEnvPrefix string
+	// AllowLoopbackHTTP allows plain HTTP custom provider endpoints on
+	// localhost, 127.0.0.1 and ::1 for per-request configurations. The default
+	// is false. Enable it only for development. Static providers passed to New
+	// use the options with which they were built. Hooks.Dev does not enable it.
+	AllowLoopbackHTTP bool
 	// Dev is reported as "dev" in /api/auth/options. When false,
 	// cfg.DevSeed.Enabled is used.
 	Dev bool

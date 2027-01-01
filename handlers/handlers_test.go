@@ -142,12 +142,13 @@ func newTestApp(t *testing.T, tg target, cfg config.Config, envMap map[string]st
 
 	var sp *fgauth.SocialProviders
 	if len(cfg.Social.Providers) > 0 {
-		sp, err = fgauth.BuildSocialProviders(cfg.Social.Providers, func(k string) string { return envMap[k] })
+		sp, err = fgauth.BuildSocialProvidersWithOptions(cfg.Social.Providers, func(k string) string { return envMap[k] }, config.Options{AllowLoopbackHTTP: true})
 		if err != nil {
 			t.Fatal(err)
 		}
 	}
 
+	hooks.AllowLoopbackHTTP = true
 	h := handlers.New(users, cfg, sp, "/admin", hooks)
 	mt := &captureTransport{}
 

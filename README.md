@@ -58,21 +58,52 @@ an error, and the restriction cannot be disabled. These options are host setting
 `auth.config.json`.
 
 Custom provider `authorizeUrl`, `tokenUrl` and `userinfoUrl` must be absolute HTTPS URLs without user information.
-Plain HTTP is allowed only when the host is exactly `localhost`, `127.0.0.1` or `::1`, with an optional port.
+By default this applies everywhere, including loopback hosts. Set `config.Options.AllowLoopbackHTTP` to true for
+configuration loading, validation, marshaling and `auth.BuildSocialProvidersWithOptions`, and set
+`handlers.Hooks.AllowLoopbackHTTP` for per-request handler configurations, to allow plain HTTP only when the host is
+exactly `localhost`, `127.0.0.1` or `::1`, with an optional port. HTTP to any other host remains rejected.
+
+Both options default to false. Enable them only in development mode: loopback HTTP in production lets a configured
+provider send server-side requests to local services (SSRF). `handlers.Hooks.Dev` does not enable HTTP.
+`handlers.Hooks.AllowLoopbackHTTP` does not inherit the setting of the providers passed to `handlers.New`; static
+providers use the options with which they were built. The CLI and the export package use the default.
+
+**Behavior change:** in 0135c24, plain HTTP on loopback hosts was always allowed. It is now rejected unless the host
+explicitly enables `AllowLoopbackHTTP`.
 
 `config.Validate` enforces these rules. `auth.BuildSocialProviders` enforces them independently, and the providers check
 them again immediately before reading credentials from `Hooks.SocialEnv` or another environment lookup.
 
 Validation errors are `*config.ValidationError` values, also retrievable with `errors.As` from errors returned by the
-builder. `Field` is a path such as `social.providers[2].clientSecretEnv`, and `Message` describes the problem. The error
-text keeps the existing `config: ...` format.
+builder. `Field` is a path such as `social.providers[2].clientSecretEnv`, `Code` is a stable machine-readable code, and
+`Message` describes the problem. The error text keeps the existing `config: ...` format. See
+[Validation error codes](#validation-error-codes).
 
-The JSON Schema restricts the three endpoint fields to the same URL forms. For environment variable names it keeps the
+The JSON Schema restricts the three endpoint fields to HTTPS and loopback HTTP. Because one schema serves both default
+and development configurations, Go validation enforces whether loopback HTTP is enabled. For environment variable names it keeps the
 general syntax pattern, because the host can change the prefix; its descriptions document the default, and the Go
 validation always enforces the effective prefix.
 
 Existing configurations that reference other environment variable names must move those credentials to allowed names.
 The configuration CLI and the export package use the default prefix.
+
+### Validation error codes
+
+Every `*config.ValidationError` emitted by this module has a `Code`. Codes are **snake_case** strings and are a stable
+contract for clients: match against `Code`, not against `Message`, whose wording may change. Existing code values will
+not be renamed or reused; new codes may be added.
+
+| Constant | Value | Meaning |
+| --- | --- | --- |
+| `config.CodeRequired` | `required` | A required value is empty or missing. |
+| `config.CodeInvalidValue` | `invalid_value` | The value is not one of the supported values. |
+| `config.CodeInvalidFormat` | `invalid_format` | The value does not match the required format. |
+| `config.CodeOutOfRange` | `out_of_range` | A numeric value is outside the allowed range. |
+| `config.CodeDuplicate` | `duplicate` | A provider or scope occurs more than once. |
+| `config.CodeNotAllowed` | `not_allowed` | The value or setting is not permitted in this context. |
+| `config.CodeEnvNotAllowed` | `env_not_allowed` | The environment variable is outside the allowed prefix. |
+| `config.CodeInvalidURL` | `invalid_url` | The URL is malformed or uses an unsupported form. |
+| `config.CodeInsecureURL` | `insecure_url` | The endpoint uses HTTP where HTTPS is required. |
 
 ## A7: social login
 

@@ -344,47 +344,47 @@ func ValidateWithOptions(c Config, options Options) error {
 	}
 	switch {
 	case c.Version != Version:
-		return bad("version must be %d", Version)
+		return bad(CodeInvalidValue, "version must be %d", Version)
 	case c.Login.Identifier != "email" && c.Login.Identifier != "emailOrName":
-		return bad("login.identifier must be email or emailOrName")
+		return bad(CodeInvalidValue, "login.identifier must be email or emailOrName")
 	case c.Remember.LifetimeDays < 1 || c.Remember.LifetimeDays > 400:
-		return bad("remember.lifetimeDays must be between 1 and 400")
+		return bad(CodeOutOfRange, "remember.lifetimeDays must be between 1 and 400")
 	case c.Throttle.LoginPerMinute < 1:
-		return bad("throttle.loginPerMinute must be at least 1")
+		return bad(CodeOutOfRange, "throttle.loginPerMinute must be at least 1")
 	case c.Throttle.TwoFactorPerMinute != 5:
-		return bad("throttle.twoFactorPerMinute is fixed at 5 in Laravel Go v0.7.0")
+		return bad(CodeInvalidValue, "throttle.twoFactorPerMinute is fixed at 5 in Laravel Go v0.7.0")
 	case c.PasswordConfirmation.WithinMinutes < 1:
-		return bad("passwordConfirmation.withinMinutes must be at least 1")
+		return bad(CodeOutOfRange, "passwordConfirmation.withinMinutes must be at least 1")
 	case c.IdleTimeout.Minutes < 0:
-		return bad("idleTimeout.minutes must be at least 0")
+		return bad(CodeOutOfRange, "idleTimeout.minutes must be at least 0")
 	case c.EmailVerification.LinkLifetimeMinutes != 60:
-		return bad("emailVerification.linkLifetimeMinutes is fixed at 60 in Laravel Go v0.7.0")
+		return bad(CodeInvalidValue, "emailVerification.linkLifetimeMinutes is fixed at 60 in Laravel Go v0.7.0")
 	case c.PasswordReset.LinkLifetimeMinutes != 60:
-		return bad("passwordReset.linkLifetimeMinutes is fixed at 60 in Laravel Go v0.7.0")
+		return bad(CodeInvalidValue, "passwordReset.linkLifetimeMinutes is fixed at 60 in Laravel Go v0.7.0")
 	case c.APITokens.DefaultExpiryDays < 0:
-		return bad("apiTokens.defaultExpiryDays must be at least 0")
+		return bad(CodeOutOfRange, "apiTokens.defaultExpiryDays must be at least 0")
 	case !slices.Contains([]string{"cookie", "file", "database", "redis", "memory"}, c.Session.Driver):
-		return bad("session.driver must be cookie, file, database, redis or memory")
+		return bad(CodeInvalidValue, "session.driver must be cookie, file, database, redis or memory")
 	case c.Session.LifetimeMinutes < 1:
-		return bad("session.lifetimeMinutes must be at least 1")
+		return bad(CodeOutOfRange, "session.lifetimeMinutes must be at least 1")
 	case c.Hash.Driver != "bcrypt":
-		return bad("hash.driver must be bcrypt")
+		return bad(CodeInvalidValue, "hash.driver must be bcrypt")
 	case c.Hash.Rounds < 4 || c.Hash.Rounds > 31:
-		return bad("hash.rounds must be between 4 and 31")
+		return bad(CodeOutOfRange, "hash.rounds must be between 4 and 31")
 	}
 	seenProviders := map[string]bool{}
 	for i, p := range c.Social.Providers {
 		switch {
 		case !providerName.MatchString(p.Name):
-			return bad("social.providers[%d].name must match %s", i, providerName)
+			return bad(CodeInvalidFormat, "social.providers[%d].name must match %s", i, providerName)
 		case seenProviders[p.Name]:
-			return bad("social.providers: duplicate provider %q", p.Name)
+			return bad(CodeDuplicate, "social.providers: duplicate provider %q", p.Name)
 		case !envName.MatchString(p.ClientIDEnv):
-			return bad("social.providers[%d].clientIdEnv must be an environment variable name", i)
+			return bad(envSyntaxCode(p.ClientIDEnv), "social.providers[%d].clientIdEnv must be an environment variable name", i)
 		case !envName.MatchString(p.ClientSecretEnv):
-			return bad("social.providers[%d].clientSecretEnv must be an environment variable name", i)
+			return bad(envSyntaxCode(p.ClientSecretEnv), "social.providers[%d].clientSecretEnv must be an environment variable name", i)
 		case strings.ContainsFunc(p.RedirectURL, unicode.IsSpace):
-			return bad("social.providers[%d].redirectUrl must not contain whitespace", i)
+			return bad(CodeInvalidFormat, "social.providers[%d].redirectUrl must not contain whitespace", i)
 		}
 		if err := ValidateSocialEnv(i, p, options); err != nil {
 			return err
@@ -400,52 +400,58 @@ func ValidateWithOptions(c Config, options Options) error {
 		switch p.Kind {
 		case "builtin":
 			if !slices.Contains(builtinProviders, p.Name) {
-				return bad("social.providers[%d]: builtin provider must be google, github or microsoft", i)
+				return bad(CodeInvalidValue, "social.providers[%d]: builtin provider must be google, github or microsoft", i)
 			}
 			if p.Issuer != "" || p.AuthorizeURL != "" || p.TokenURL != "" || p.UserinfoURL != "" {
-				return bad("social.providers[%d]: endpoints are fixed for builtin providers", i)
+				return bad(CodeNotAllowed, "social.providers[%d]: endpoints are fixed for builtin providers", i)
 			}
 		case "oidc":
 			if slices.Contains(builtinProviders, p.Name) {
-				return bad("social.providers[%d]: %q is a builtin provider", i, p.Name)
+				return bad(CodeInvalidValue, "social.providers[%d]: %q is a builtin provider", i, p.Name)
 			}
-			if err := ValidateSocialEndpoints(i, p); err != nil {
+			if err := ValidateSocialEndpointsWithOptions(i, p, options); err != nil {
 				return err
 			}
 			if p.Issuer != "" && !absoluteHTTP(p.Issuer) {
-				return bad("social.providers[%d].issuer must be an absolute http(s) URL", i)
+				return bad(CodeInvalidURL, "social.providers[%d].issuer must be an absolute http(s) URL", i)
 			}
 			if len(p.Scopes) == 0 {
 				c.Social.Providers[i].Scopes = []string{"openid", "email", "profile"}
 				p.Scopes = c.Social.Providers[i].Scopes
 			}
 		default:
-			return bad("social.providers[%d].kind must be builtin or oidc", i)
+			return bad(CodeInvalidValue, "social.providers[%d].kind must be builtin or oidc", i)
 		}
 		seenProviders[p.Name] = true
 		seenScopes := map[string]bool{}
 		for _, sc := range p.Scopes {
-			if sc == "" || strings.ContainsFunc(sc, unicode.IsSpace) || seenScopes[sc] {
-				return bad("social.providers[%d].scopes: invalid or duplicate scope %q", i, sc)
+			if sc == "" {
+				return bad(CodeRequired, "social.providers[%d].scopes: invalid or duplicate scope %q", i, sc)
+			}
+			if strings.ContainsFunc(sc, unicode.IsSpace) {
+				return bad(CodeInvalidFormat, "social.providers[%d].scopes: invalid or duplicate scope %q", i, sc)
+			}
+			if seenScopes[sc] {
+				return bad(CodeDuplicate, "social.providers[%d].scopes: invalid or duplicate scope %q", i, sc)
 			}
 			seenScopes[sc] = true
 		}
 	}
 	if len(c.APITokens.DefaultScopes) == 0 {
-		return bad("apiTokens.defaultScopes must not be empty")
+		return bad(CodeRequired, "apiTokens.defaultScopes must not be empty")
 	}
 	seen := map[string]bool{}
 	for _, s := range c.APITokens.DefaultScopes {
 		if !slices.Contains(Scopes, s) {
-			return bad("apiTokens.defaultScopes: unknown scope %q", s)
+			return bad(CodeInvalidValue, "apiTokens.defaultScopes: unknown scope %q", s)
 		}
 		if seen[s] {
-			return bad("apiTokens.defaultScopes: duplicate scope %q", s)
+			return bad(CodeDuplicate, "apiTokens.defaultScopes: duplicate scope %q", s)
 		}
 		seen[s] = true
 	}
 	if seen["pii.read"] && len(c.APITokens.DefaultScopes) > 0 && slices.Contains(c.APITokens.DefaultScopes, "pii.read") {
-		return bad("apiTokens.defaultScopes: pii.read is only granted explicitly per token, never by default")
+		return bad(CodeNotAllowed, "apiTokens.defaultScopes: pii.read is only granted explicitly per token, never by default")
 	}
 	return nil
 }

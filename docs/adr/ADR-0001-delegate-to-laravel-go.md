@@ -720,3 +720,18 @@ validation always enforces the effective prefix.
 
 Existing configurations that reference other environment variable names must move those credentials to allowed names.
 The configuration CLI and the export package use the default prefix.
+
+## Validation error codes and loopback HTTP (2027-01-01)
+
+Every `*config.ValidationError` carries a `Code`, one of the exported `config.Code...` constants. The codes are stable
+snake_case strings documented in the README. `Field` and `Message` are unchanged, except where a newly rejected default
+case returns the existing endpoint error. Clients and constructor UIs map errors by `Code`.
+
+HTTPS is now required for every custom provider endpoint by default, including loopback hosts.
+`config.Options.AllowLoopbackHTTP` and `handlers.Hooks.AllowLoopbackHTTP` default to false. When enabled, they allow
+plain HTTP only for `localhost`, `127.0.0.1` and `::1`. Loopback HTTP in production is SSRF to local services, because a
+tenant administrator can choose the endpoints that the server contacts. Consumers enable this option only in
+development mode. The handler option is explicit and is neither inherited from static providers nor derived from
+`handlers.Hooks.Dev`.
+
+This changes the behavior of 0135c24, where loopback HTTP was always allowed.

@@ -79,11 +79,11 @@ func TestSocialLoginIntegration(t *testing.T) {
 				}
 				t.Setenv("FASTYGO_AUTH_SOCIAL_FASTYGO_TEST_IDP_ID", "test-client")
 				t.Setenv("FASTYGO_AUTH_SOCIAL_FASTYGO_TEST_IDP_SECRET", "test-secret")
-				providers, err := auth.BuildSocialProviders([]authconfig.SocialProvider{
+				providers, err := auth.BuildSocialProvidersWithOptions([]authconfig.SocialProvider{
 					{Name: "authfly", Kind: "oidc", ClientIDEnv: "FASTYGO_AUTH_SOCIAL_FASTYGO_TEST_IDP_ID", ClientSecretEnv: "FASTYGO_AUTH_SOCIAL_FASTYGO_TEST_IDP_SECRET",
 						AuthorizeURL: srv.URL + "/oauth/authorize", TokenURL: srv.URL + "/auth/token", UserinfoURL: srv.URL + "/auth/userinfo"},
 					{Name: "google", Kind: "builtin", ClientIDEnv: "FASTYGO_AUTH_SOCIAL_FASTYGO_TEST_IDP_ID", ClientSecretEnv: "FASTYGO_AUTH_SOCIAL_FASTYGO_TEST_IDP_SECRET", Scopes: []string{"calendar"}},
-				}, nil)
+				}, nil, authconfig.Options{AllowLoopbackHTTP: true})
 				if err != nil {
 					t.Fatal(err)
 				}
