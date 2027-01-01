@@ -460,3 +460,50 @@ The generated import `app/database/migrations` assumes the target module is name
 - Screens, as described above.
 
 The constructor calls `export.Build` from the panel Go backend and shows the file tree and the manifest in the UI.
+
+## A9: reusable HTTP auth handlers and embedded schema (2027-01-01)
+
+A9 moves the JSON authentication HTTP handlers and the idle-timeout check out of `fastygo/core` into `github.com/fastygo/auth`, and exposes `schema/auth.config.schema.json` through `go:embed`.
+
+### Idle timeout and login identifier
+
+- `auth.IdleLastSeenKey` (`"panel.last_seen"`), `auth.TouchIdle`, `auth.CheckIdle`, and `auth.IdleTimeout` (`web.Middleware`) live in the root package `github.com/fastygo/auth`. They preserve `fastygo/core`'s session key, millisecond timestamp format (including `float64` JSON decoding), and logout-on-expiry behavior (clearing any remember-me cookie).
+- `Users.LoginIdentifier` enforces `login.identifier` from `auth.config.json`: `"emailOrName"` (default) matches email first and then name; `"email"` matches email only.
+
+### Package `handlers`
+
+`handlers.New(users *auth.Users, cfg config.Config, social *auth.SocialProviders, prefix string, hooks handlers.Hooks) *handlers.Handlers` builds JSON-only handlers matching `fastygo/core`'s panel contract (status codes, `{"error":{"code":...,"message":...}}` and validation `fields` payloads, `X-CSRF-Token` checks, cookie and session names, and route paths).
+
+Host-specific behavior is injected through `handlers.Hooks` without importing `fastygo/core`: `AfterLogin`, `AfterLogout`, `BuildMe`, `ActorUsername`, `IsImpersonating`, `ChangePassword`, `ChangeEmail`, `AfterEmailChange`, `SendResetEmail`, `SendVerificationEmail`, `Audit`, `LogError`, `Dev`, `Redirect`, `IdleTimeout`, `ConfirmTTL`, `AllowSocialRegistration`, and `Now`.
+
+Mounting options:
+
+- `handlers.Mount(r *routing.Router, h *handlers.Handlers, mw ...web.Middleware)` mounts all endpoints on a Laravel Go router under `h.Prefix()` via `auth.BufferedHandler`, registers custom social callback paths from `cfg.Social.Providers`, and registers the framework named routes `two-factor.challenge` (always registered because `auth.User` implements `TwoFactorAuthenticatable`, answering `501` when `twoFactor.enabled` is false), `password.reset` (when `passwordReset.enabled`), and `verification.verify` (when `emailVerification.enabled`).
+- Individual `http.Handler` getters (`AuthOptions`, `Login`, `Logout`, `Me`, `ConfirmStatus`, `ConfirmPassword`, `TwoFactorChallenge`, `TwoFactorEnable`, `TwoFactorConfirm`, `TwoFactorDisable`, `TwoFactorRecoveryCodes`, `ForgotPassword`, `ResetPassword`, `ProfilePassword`, `ProfileEmail`, `VerificationSend`, `VerifyEmail`, `SocialRedirect`, `SocialCallback`, `SocialCallbackFor`, `SocialStatus`, `SocialConnect`, `SocialDisconnect`) and `h.Handler()` let a host mount routes inside its own `http.ServeMux`.
+
+Config-driven behavior:
+
+- `login.identifier` is applied on `Users.LoginIdentifier`.
+- `throttle.loginPerMinute` is passed to `lgauth.AttemptThrottled`.
+- `remember.enabled` gates the `remember` flag on login and `/api/auth/options`.
+- `twoFactor.enabled`, `passwordReset.enabled`, and `emailVerification.enabled` gate their respective routes and handlers.
+
+### Embedded schema
+
+Package `github.com/fastygo/auth/schema` exposes `schema.JSON` (`[]byte`) via `//go:embed auth.config.schema.json`.
+
+### Export updates
+
+`export.Build` now emits `authwire.NewHandlers`, removes Laravel Go's form CSRF middleware in favor of `handlers`' `X-CSRF-Token` check, mounts `handlers.Mount` instead of 501 placeholders, sets `Users.LoginIdentifier`, and appends `auth.IdleTimeout` when `idleTimeout.minutes > 0`. Golden files under `testdata/export/` are updated accordingly.
+
+### Migration note for fastygo/core
+
+When switching `fastygo/core` over to `fastygo/auth` A9:
+
+- `meta/security.go` (`TouchIdle`, `CheckIdle`): replace with `auth.TouchIdle`, `auth.CheckIdle`, and `auth.IdleTimeout` from `github.com/fastygo/auth`. Keep `meta.SecurityOwner` in core.
+- `panel/auth_flows.go` (`handleTwoFactorChallenge`, `handleTwoFactorEnable`, `handleTwoFactorConfirm`, `handleTwoFactorDisable`, `handleTwoFactorRecoveryCodes`, `handleForgotPassword`, `handleResetPassword`): replace with `handlers.Handlers` methods from `github.com/fastygo/auth/handlers`.
+- `panel/security.go` (`IsConfirmed`, `RequireConfirmation`, `handleConfirmStatus`, `handleConfirmPassword`): replace with `handlers.Handlers` (`IsConfirmed`, `RequireConfirmation`, `ConfirmStatus`, `ConfirmPassword`) with `Hooks.ActorUsername` and `Hooks.Audit`. Keep `sensitiveRoute` in core for panel-specific routes.
+- `panel/social.go` (`SocialProviderInfo`, `providerLabel`, `mapSocialError`, `handleSocialRedirect`, `handleSocialCallback`, `finishSocialCallback`, `handleSocialStatus`, `handleSocialConnect`, `handleSocialDisconnect`): replace with `github.com/fastygo/auth/handlers` (`SocialProviderInfo`, `ProviderLabel`, `MapSocialError`, `SocialRedirect`, `SocialCallback`, `SocialCallbackFor`, `SocialStatus`, `SocialConnect`, `SocialDisconnect`).
+- `panel/panel.go` (`handleAuthOptions`, `handleLogin`, `handleLogout`, `handleMe`): replace with `handlers.Handlers` (`AuthOptions`, `Login`, `Logout`, `Me`) using `Hooks.AfterLogin` (clear `panel.*` impersonation keys, resolve tenant) and `Hooks.BuildMe` (panel `me` payload with `can`, `tenancy`, `locales`, `themes`, `banners`).
+- `panel/r7_platform.go` (`handleProfilePassword`, `handleProfileEmail`): replace with `handlers.Handlers` (`ProfilePassword`, `ProfileEmail`) using `Hooks.ChangePassword`, `Hooks.ChangeEmail`, and `Hooks.AfterEmailChange` (for `meta.PutProfile`).
+- `panel/authschema`: drop core's embedded copy of `auth.config.schema.json` and import `schema.JSON` from `github.com/fastygo/auth/schema`.

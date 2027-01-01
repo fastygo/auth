@@ -19,8 +19,8 @@
     },
     {
       "path": "authwire/authwire.go",
-      "sha256": "b4d2e44d23fc43e1008f8742ffd604222ad871bfbca83c52336a11155e99bde5",
-      "bytes": 7181
+      "sha256": "fc9d549feadffcf8bd027b4cd673009d2fb75640bde3dfa83e09838d9f0bea21",
+      "bytes": 7471
     },
     {
       "path": "authwire/makeuser.go",

@@ -195,8 +195,11 @@ func TestFeatureTogglesOff(t *testing.T) {
 			t.Errorf("adminity wiring contains %s", bad)
 		}
 	}
-	if !strings.Contains(aw, "two-factor.challenge") || !strings.Contains(aw, "password.reset") {
-		t.Error("adminity wiring is missing named routes")
+	if !strings.Contains(aw, "handlers.Mount") {
+		t.Error("adminity wiring is missing handlers.Mount")
+	}
+	if !strings.Contains(aw, "TwoFactorEnabled         = true") || !strings.Contains(aw, "PasswordResetEnabled     = true") {
+		t.Error("adminity wiring is missing enabled feature flags")
 	}
 	if !strings.Contains(wire, "SocialProviders") {
 		t.Error("authfly wiring is missing social providers")
@@ -260,18 +263,15 @@ const smokeTest = `package authwire_test
 
 import (
 	"context"
-	"net/url"
+	"encoding/json"
+	"net/http"
 	"path/filepath"
 	"testing"
 
 	fgauth "github.com/fastygo/auth"
-	lgauth "go.laravel.com/auth"
-	"go.laravel.com/config"
 	"go.laravel.com/db"
 	"go.laravel.com/db/sqlite"
 	"go.laravel.com/laraveltest"
-	"go.laravel.com/routing"
-	"go.laravel.com/web"
 
 	"app/authwire"
 )
@@ -292,41 +292,24 @@ func TestLoginSmoke(t *testing.T) {
 
 	opts := authwire.Options(store)
 	opts.Drivers = []db.Driver{sqlite.Driver}
-	prev := opts.Routes.Web
-	opts.Routes.Web = func(r *routing.Router, cfg *config.Config) {
-		if prev != nil {
-			prev(r, cfg)
-		}
-		r.Post("/login", func(req *web.Request) *web.Response {
-			remember := req.FormValue("remember") == "1"
-			if err := lgauth.Attempt(req, req.FormValue("login"), req.FormValue("password"), remember); err != nil {
-				return web.Fail(err)
-			}
-			return web.Text("ok")
-		})
-		r.Get("/me", func(req *web.Request) *web.Response {
-			u := lgauth.User[fgauth.User](req.Context())
-			if u == nil {
-				return web.Text("guest")
-			}
-			return web.Text("user:" + u.Name)
-		})
-	}
 	c := laraveltest.New(t, opts, laraveltest.Env(map[string]string{
 		"SESSION_DRIVER": "database",
 		"DATABASE_URL":   dsn,
 		"APP_KEY":        "base64:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
 	}))
-	if got := c.Get("/me").AssertOK(); got.Body != "guest" {
-		t.Fatalf("guest sees %q", got.Body)
+	c.Get("/api/auth/me").AssertStatus(http.StatusUnauthorized)
+	c.PostJSON("/api/auth/login", map[string]any{"username": "admin", "password": "wrong"}).AssertStatus(http.StatusUnauthorized)
+	res := c.PostJSON("/api/auth/login", map[string]any{"username": "admin", "password": fgauth.DevAdminPassword, "remember": true}).AssertOK()
+	var body map[string]any
+	if err := json.Unmarshal([]byte(res.Body), &body); err != nil {
+		t.Fatal(err)
 	}
-	c.PostJSON("/login", map[string]string{"login": "admin", "password": "wrong"}).AssertStatus(422)
-	c.Post("/login", url.Values{"login": {"admin"}, "password": {fgauth.DevAdminPassword}, "remember": {"1"}}).AssertOK()
-	if got := c.Get("/me").AssertOK(); got.Body != "user:admin" {
-		t.Fatalf("signed in sees %q", got.Body)
+	user, _ := body["user"].(map[string]any)
+	if user["username"] != "admin" {
+		t.Fatalf("login user = %v", user)
 	}
-	if code := c.Get("/two-factor-challenge").Status; code != 501 {
-		t.Fatalf("challenge placeholder status %d", code)
-	}
+	c.Get("/api/auth/me").AssertOK()
+	c.PostJSON("/api/auth/logout", nil).AssertOK()
+	c.Get("/api/auth/me").AssertStatus(http.StatusUnauthorized)
 }
 `

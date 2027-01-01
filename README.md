@@ -84,3 +84,13 @@ if err := tree.WriteDir(dir); err != nil {
 The tree contains the canonical `auth.config.json`, `.env.example` with environment names only, the laravel-starter auth migrations, `authwire/authwire.go`, `authwire/makeuser.go` and `auth.export.json`. Screens are not generated. The manifest references the fastygo/core screen spec IDs `login` and `profile`. Copy only the migration files the target app does not already have. The generated wiring imports `app/database/migrations`, so the target module must be named `app`.
 
 Golden files are under `testdata/export/`. Run `go test ./export -update` to rewrite them. See ADR-0001, section A8.
+
+## A9: HTTP handlers and embedded schema
+
+- `github.com/fastygo/auth/handlers`: reusable JSON-only auth handlers matching `fastygo/core`'s panel contract (login, logout, me, options, remember-me, idle expiry, password confirmation, 2FA + recovery codes, forgot/reset password, email verification, profile password/email, and social redirect/callback/connect/disconnect).
+- `handlers.Mount(r, h, mw...)` mounts the routes on a Laravel Go router under `h.Prefix()`; individual `http.Handler` getters and `h.Handler()` support mounting inside an existing `http.ServeMux`.
+- `auth.IdleTimeout`, `auth.CheckIdle`, and `auth.TouchIdle` enforce session idle expiry and clear remember-me cookies on timeout.
+- `github.com/fastygo/auth/schema`: `schema.JSON` embeds `schema/auth.config.schema.json` via `go:embed`.
+- `export.Build` now mounts the real `handlers` instead of 501 placeholders.
+
+See ADR-0001, section A9, for the full route table and the `fastygo/core` migration map.

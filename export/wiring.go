@@ -17,53 +17,55 @@ package authwire
 import (
 	"context"
 	"database/sql"
-
-	_ "github.com/jackc/pgx/v5/stdlib"
-	_ "modernc.org/sqlite"
 	"strings"
 	"time"
 
 	fgauth "github.com/fastygo/auth"
 	authconfig "github.com/fastygo/auth/config"
+	"github.com/fastygo/auth/handlers"
+	_ "github.com/jackc/pgx/v5/stdlib"
 	laravel "go.laravel.com"
 	lgauth "go.laravel.com/auth"
 	"go.laravel.com/config"
 	"go.laravel.com/db"
+	"go.laravel.com/middleware"
 	"go.laravel.com/routing"
-	"go.laravel.com/web"
+	_ "modernc.org/sqlite"
 
 	"app/database/migrations"
 )
 
 // Feature switches copied from auth.config.json.
 const (
-	RememberEnabled = @@REMEMBER@@
-	TwoFactorEnabled = @@TWOFACTOR@@
-	PasswordResetEnabled = @@RESET@@
+	RememberEnabled          = @@REMEMBER@@
+	TwoFactorEnabled         = @@TWOFACTOR@@
+	PasswordResetEnabled     = @@RESET@@
 	EmailVerificationEnabled = @@VERIFY@@
-	APITokensEnabled = @@TOKENS@@
-	DevSeedEnabled = @@DEVSEED@@
-	SocialEnabled = @@SOCIAL@@
+	APITokensEnabled         = @@TOKENS@@
+	DevSeedEnabled           = @@DEVSEED@@
+	SocialEnabled            = @@SOCIAL@@
 )
 
 // Settings copied from auth.config.json.
 const (
-	LoginIdentifier = @@LOGINID@@
-	SessionDriver = @@SESSIONDRIVER@@
-	SessionLifetimeMinutes = @@SESSLIFE@@
-	SessionExpireOnClose = @@SESSCLOSE@@
-	RememberLifetimeDays = @@REMEMBERDAYS@@
+	LoginIdentifier             = @@LOGINID@@
+	ThrottleLoginPerMinute      = @@THROTTLELOGIN@@
+	ThrottleTwoFactorPerMinute  = @@THROTTLE2FA@@
+	SessionDriver               = @@SESSIONDRIVER@@
+	SessionLifetimeMinutes      = @@SESSLIFE@@
+	SessionExpireOnClose        = @@SESSCLOSE@@
+	RememberLifetimeDays        = @@REMEMBERDAYS@@
 	PasswordConfirmationMinutes = @@CONFIRM@@
-	IdleTimeoutMinutes = @@IDLE@@
-	BcryptRounds = @@ROUNDS@@
+	IdleTimeoutMinutes          = @@IDLE@@
+	BcryptRounds                = @@ROUNDS@@
 )
 
 // Store holds the auth database and the providers built on it.
 type Store struct {
-	DB *sql.DB
+	DB      *sql.DB
 	Dialect fgauth.Dialect
-	Users *fgauth.Users
-	Tokens *fgauth.TokenGuard
+	Users   *fgauth.Users
+	Tokens  *fgauth.TokenGuard
 }
 
 // Open opens dsn (sqlite:// or postgres://), creates missing auth tables and
@@ -89,6 +91,7 @@ func Open(ctx context.Context, dsn string) (*Store, error) {
 		return nil, err
 	}
 	users := fgauth.NewUsers(raw, dialect)
+	users.LoginIdentifier = LoginIdentifier
 	users.PasswordConfirmationWithin = time.Duration(PasswordConfirmationMinutes) * time.Minute
 	if DevSeedEnabled {
 		if _, err := users.SeedDevAdmin(ctx, nil); err != nil {
@@ -99,7 +102,7 @@ func Open(ctx context.Context, dsn string) (*Store, error) {
 	store := &Store{DB: raw, Dialect: dialect, Users: users}
 	if APITokensEnabled {
 		store.Tokens = fgauth.NewTokenGuard(raw, dialect, users, fgauth.TokenGuardOptions{
-			TenantColumn: @@TENANT@@,
+			TenantColumn:  @@TENANT@@,
 			RevokedColumn: @@REVOKED@@,
 		})
 	}
@@ -117,13 +120,21 @@ func (s *Store) Close() error {
 // Migrations returns the starter migrations registered by database/migrations.
 func Migrations() []db.Migration { return migrations.All }
 
-SOCIALDECL
-// Options returns Laravel Go application options for this store. The host adds
-// its own routes, and mounts its panel with NoLimit body limits as
-// fastygo/core panel.Mount does.
+@@SOCIALDECL@@// NewHandlers constructs the reusable JSON auth handlers from auth.config.json
+// for s under prefix (such as "" or "/admin").
+func NewHandlers(s *Store, prefix string, hooks handlers.Hooks) *handlers.Handlers {
+	cfg, err := Config()
+	if err != nil {
+		panic(err)
+	}
+	return handlers.New(s.Users, cfg, @@SOCIALARG@@, prefix, hooks)
+}
+
+// Options returns Laravel Go application options for this store, mounting the
+// JSON auth handlers and named framework routes from auth.config.json.
 func Options(s *Store) laravel.Options {
 	opts := laravel.Options{
-		Users: []laravel.UserProvider{laravel.Users[fgauth.User](s.Users)},
+		Users:      []laravel.UserProvider{laravel.Users[fgauth.User](s.Users)},
 		Migrations: Migrations(),
 		Configure: func(cfg *config.Config, _ *config.Env) {
 			cfg.Database.Default = ""
@@ -134,27 +145,21 @@ func Options(s *Store) laravel.Options {
 				cfg.Session.Table = "sessions"
 			}
 			cfg.Hashing.Rounds = BcryptRounds
-			SOCIALCONFIGURE
+			@@SOCIALCONFIGURE@@
 		},
 		Middleware: func(m *laravel.Middleware, _ *config.Config) {
-			m.Web = append(m.Web, fgauth.RememberHash{}, REMEMBERMW fgauth.SessionBridge{})
+			m.Remove(middleware.ValidateCSRFToken{}, middleware.TrustHosts{})
+			m.Web = append(m.Web, fgauth.RememberHash{}, @@REMEMBERMW@@ fgauth.SessionBridge{}@@IDLEMW@@)
 		},
 		Routes: laravel.Routes{
 			Web: func(r *routing.Router, _ *config.Config) {
-				RegisterNamedRoutes(r)
+				handlers.Mount(r, NewHandlers(s, "", handlers.Hooks{}))
 			},
 		},
 		Commands: []laravel.Command{&MakeUser{Users: s.Users}},
 	}
-	SOCIALREGISTER
+	@@SOCIALREGISTER@@
 	return opts
-}
-
-// RegisterNamedRoutes registers the route names Laravel Go redirects to.
-// The handlers are placeholders that answer 501 until the host mounts its
-// screens. fastygo/core panel.Mount registers the same names on the panel.
-func RegisterNamedRoutes(r *routing.Router) {
-ROUTEBODY
 }
 
 // Config returns the auth.config.json this package was generated from.
@@ -162,8 +167,17 @@ func Config() (authconfig.Config, error) {
 	return authconfig.Load([]byte(configJSON))
 }
 
-const configJSON = CONFIGJSON
+const configJSON = @@CONFIGJSON@@
 `
+
+	rememberMW := "lgauth.Session[fgauth.User]{},"
+	if cfg.Remember.Enabled {
+		rememberMW = fmt.Sprintf("lgauth.Session[fgauth.User]{RememberFor: time.Duration(%d) * 24 * time.Hour},", cfg.Remember.LifetimeDays)
+	}
+	idleMW := ""
+	if cfg.IdleTimeout.Minutes > 0 {
+		idleMW = fmt.Sprintf(", fgauth.IdleTimeout{Timeout: time.Duration(%d) * time.Minute}", cfg.IdleTimeout.Minutes)
+	}
 
 	rep := strings.NewReplacer(
 		"@@REMEMBERDAYS@@", fmt.Sprint(cfg.Remember.LifetimeDays),
@@ -175,6 +189,8 @@ const configJSON = CONFIGJSON
 		"@@DEVSEED@@", boolLit(cfg.DevSeed.Enabled),
 		"@@SOCIAL@@", boolLit(social),
 		"@@LOGINID@@", q(cfg.Login.Identifier),
+		"@@THROTTLELOGIN@@", fmt.Sprint(cfg.Throttle.LoginPerMinute),
+		"@@THROTTLE2FA@@", fmt.Sprint(cfg.Throttle.TwoFactorPerMinute),
 		"@@SESSIONDRIVER@@", q(cfg.Session.Driver),
 		"@@SESSLIFE@@", fmt.Sprint(cfg.Session.LifetimeMinutes),
 		"@@SESSCLOSE@@", boolLit(cfg.Session.ExpireOnClose),
@@ -183,45 +199,28 @@ const configJSON = CONFIGJSON
 		"@@ROUNDS@@", fmt.Sprint(cfg.Hash.Rounds),
 		"@@TENANT@@", boolLit(cfg.APITokens.TenantColumn),
 		"@@REVOKED@@", boolLit(cfg.APITokens.RevokedColumn),
+		"@@REMEMBERMW@@", rememberMW,
+		"@@IDLEMW@@", idleMW,
 	)
 	out = rep.Replace(out)
 
-	rememberMW := "lgauth.Session[fgauth.User]{},"
-	if cfg.Remember.Enabled {
-		rememberMW = fmt.Sprintf("lgauth.Session[fgauth.User]{RememberFor: time.Duration(%d) * 24 * time.Hour},", cfg.Remember.LifetimeDays)
-	}
-	out = strings.Replace(out, "REMEMBERMW", rememberMW, 1)
-
-	routes := []string{}
-	if cfg.TwoFactor.Enabled {
-		routes = append(routes, `r.Get("/two-factor-challenge", placeholder).Name("two-factor.challenge")`)
-	}
-	if cfg.PasswordReset.Enabled {
-		routes = append(routes, `r.Get("/reset-password/{token}", placeholder).Name("password.reset")`)
-	}
-	if len(routes) == 0 {
-		out = strings.Replace(out, "ROUTEBODY", "\t_ = r", 1)
-		out = strings.Replace(out, "\t\"go.laravel.com/web\"\n", "", 1)
-	} else {
-		body := "placeholder := func(_ *web.Request) *web.Response {\n\t\treturn web.Text(\"Not implemented: mount the login screen.\").WithStatus(501)\n\t}\n\t" + strings.Join(routes, "\n\t")
-		out = strings.Replace(out, "ROUTEBODY", body, 1)
-	}
-
 	if social {
-		out = strings.Replace(out, "SOCIALDECL", socialDecl(cfg), 1)
-		out = strings.Replace(out, "SOCIALCONFIGURE", "if err := Social.ApplyBuiltin(&cfg.Social); err != nil {\n				panic(err)\n			}", 1)
-		out = strings.Replace(out, "SOCIALREGISTER", `opts.Register = func(r *laravel.Registrar) error {
+		out = strings.Replace(out, "@@SOCIALDECL@@", socialDecl(cfg), 1)
+		out = strings.Replace(out, "@@SOCIALARG@@", "Social", 1)
+		out = strings.Replace(out, "@@SOCIALCONFIGURE@@", "if err := Social.ApplyBuiltin(&cfg.Social); err != nil {\n\t\t\t\tpanic(err)\n\t\t\t}", 1)
+		out = strings.Replace(out, "@@SOCIALREGISTER@@", `opts.Register = func(r *laravel.Registrar) error {
 		return Social.Register(r)
 	}`, 1)
 	} else {
-		out = strings.Replace(out, "SOCIALDECL\n", "", 1)
-		out = strings.Replace(out, "			SOCIALCONFIGURE\n", "", 1)
-		out = strings.Replace(out, "	SOCIALREGISTER\n", "", 1)
+		out = strings.Replace(out, "@@SOCIALDECL@@", "", 1)
+		out = strings.Replace(out, "@@SOCIALARG@@", "nil", 1)
+		out = strings.Replace(out, "\t\t\t@@SOCIALCONFIGURE@@\n", "", 1)
+		out = strings.Replace(out, "\t@@SOCIALREGISTER@@\n", "", 1)
 	}
 
 	canon, _ := config.Marshal(cfg)
 	tick := string(rune(96))
-	out = strings.Replace(out, "CONFIGJSON", tick+strings.TrimSuffix(string(canon), "\n")+tick, 1)
+	out = strings.Replace(out, "@@CONFIGJSON@@", tick+strings.TrimSuffix(string(canon), "\n")+tick, 1)
 	return out
 }
 
@@ -286,11 +285,11 @@ import (
 type MakeUser struct {
 	Users *fgauth.Users
 
-	email string
+	email    string
 	username string
-	name string
+	name     string
 	password string
-	role string
+	role     string
 }
 
 func (*MakeUser) Name() string { return "auth:make-user" }

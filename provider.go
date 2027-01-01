@@ -48,6 +48,10 @@ type Users struct {
 	// linking and unlinking social identities, corresponding to
 	// passwordConfirmation.withinMinutes. Zero uses the default three hours.
 	PasswordConfirmationWithin time.Duration
+	// LoginIdentifier controls how FindForLogin looks up a user: "emailOrName"
+	// (the default, when empty) matches email first and then name; "email"
+	// matches only email.
+	LoginIdentifier string
 	// TenantOf optionally resolves the tenant of a loaded user. The users
 	// table has no tenant column.
 	TenantOf func(ctx context.Context, u *User) (string, error)
@@ -143,6 +147,9 @@ func (p *Users) FindForLogin(ctx context.Context, login string) (*User, error) {
 	u, err := p.one(ctx, "email = ?", login)
 	if err != nil || u != nil {
 		return u, err
+	}
+	if p.LoginIdentifier == "email" {
+		return nil, nil
 	}
 	return p.one(ctx, "name = ?", login)
 }

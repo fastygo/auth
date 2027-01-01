@@ -6,20 +6,20 @@ package authwire
 import (
 	"context"
 	"database/sql"
-
-	_ "github.com/jackc/pgx/v5/stdlib"
-	_ "modernc.org/sqlite"
 	"strings"
 	"time"
 
 	fgauth "github.com/fastygo/auth"
 	authconfig "github.com/fastygo/auth/config"
+	"github.com/fastygo/auth/handlers"
+	_ "github.com/jackc/pgx/v5/stdlib"
 	laravel "go.laravel.com"
 	lgauth "go.laravel.com/auth"
 	"go.laravel.com/config"
 	"go.laravel.com/db"
+	"go.laravel.com/middleware"
 	"go.laravel.com/routing"
-	"go.laravel.com/web"
+	_ "modernc.org/sqlite"
 
 	"app/database/migrations"
 )
@@ -38,6 +38,8 @@ const (
 // Settings copied from auth.config.json.
 const (
 	LoginIdentifier             = "emailOrName"
+	ThrottleLoginPerMinute      = 5
+	ThrottleTwoFactorPerMinute  = 5
 	SessionDriver               = "database"
 	SessionLifetimeMinutes      = 120
 	SessionExpireOnClose        = false
@@ -78,6 +80,7 @@ func Open(ctx context.Context, dsn string) (*Store, error) {
 		return nil, err
 	}
 	users := fgauth.NewUsers(raw, dialect)
+	users.LoginIdentifier = LoginIdentifier
 	users.PasswordConfirmationWithin = time.Duration(PasswordConfirmationMinutes) * time.Minute
 	if DevSeedEnabled {
 		if _, err := users.SeedDevAdmin(ctx, nil); err != nil {
@@ -106,9 +109,18 @@ func (s *Store) Close() error {
 // Migrations returns the starter migrations registered by database/migrations.
 func Migrations() []db.Migration { return migrations.All }
 
-// Options returns Laravel Go application options for this store. The host adds
-// its own routes, and mounts its panel with NoLimit body limits as
-// fastygo/core panel.Mount does.
+// NewHandlers constructs the reusable JSON auth handlers from auth.config.json
+// for s under prefix (such as "" or "/admin").
+func NewHandlers(s *Store, prefix string, hooks handlers.Hooks) *handlers.Handlers {
+	cfg, err := Config()
+	if err != nil {
+		panic(err)
+	}
+	return handlers.New(s.Users, cfg, nil, prefix, hooks)
+}
+
+// Options returns Laravel Go application options for this store, mounting the
+// JSON auth handlers and named framework routes from auth.config.json.
 func Options(s *Store) laravel.Options {
 	opts := laravel.Options{
 		Users:      []laravel.UserProvider{laravel.Users[fgauth.User](s.Users)},
@@ -124,27 +136,17 @@ func Options(s *Store) laravel.Options {
 			cfg.Hashing.Rounds = BcryptRounds
 		},
 		Middleware: func(m *laravel.Middleware, _ *config.Config) {
+			m.Remove(middleware.ValidateCSRFToken{}, middleware.TrustHosts{})
 			m.Web = append(m.Web, fgauth.RememberHash{}, lgauth.Session[fgauth.User]{RememberFor: time.Duration(400) * 24 * time.Hour}, fgauth.SessionBridge{})
 		},
 		Routes: laravel.Routes{
 			Web: func(r *routing.Router, _ *config.Config) {
-				RegisterNamedRoutes(r)
+				handlers.Mount(r, NewHandlers(s, "", handlers.Hooks{}))
 			},
 		},
 		Commands: []laravel.Command{&MakeUser{Users: s.Users}},
 	}
 	return opts
-}
-
-// RegisterNamedRoutes registers the route names Laravel Go redirects to.
-// The handlers are placeholders that answer 501 until the host mounts its
-// screens. fastygo/core panel.Mount registers the same names on the panel.
-func RegisterNamedRoutes(r *routing.Router) {
-	placeholder := func(_ *web.Request) *web.Response {
-		return web.Text("Not implemented: mount the login screen.").WithStatus(501)
-	}
-	r.Get("/two-factor-challenge", placeholder).Name("two-factor.challenge")
-	r.Get("/reset-password/{token}", placeholder).Name("password.reset")
 }
 
 // Config returns the auth.config.json this package was generated from.
