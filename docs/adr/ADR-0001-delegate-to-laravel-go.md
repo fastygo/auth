@@ -785,3 +785,42 @@ A fatal error returns a zero configuration, no dropped errors and the error. On 
 `config.ValidateWithOptions` with the same options. `LoadLenient` applies configuration validation only; additional
 runtime checks, such as the rejection of the reserved provider name `local` by `auth.BuildSocialProviders`, still apply
 when the providers are built.
+
+
+## Write gate for consistent backups (2027-01-02)
+
+fastygo/server 77f49b0 added `sqlstore.WriteGate` (`Enter(ctx) (release func(), err error)`) and
+`sqlstore.NewPauseGate`, so a consistent backup can pause writes across the databases of an installation.
+fastygo/auth writes directly to `*sql.DB` in `Users` (provider.go, social.go, social_link.go, devseed.go), in
+`TokenGuard` (tokenguard.go) and in the `EnsureSystemTables` DDL (schema.go). Those writes bypassed the gate.
+
+Decision:
+
+- Package auth declares `type WriteGate interface { Enter(ctx context.Context) (release func(), err error) }`.
+  It is structurally identical to `sqlstore.WriteGate`, so `*sqlstore.PauseGate` satisfies it without an adapter.
+  The server type is not imported, because the `fastygo/server` version required by this module
+  (`v0.0.0-20261231223401-d07f6b0b70d7`) predates the write gate. Importing it would couple auth to a server
+  upgrade for every host.
+- The gate is optional and nil by default, so existing behaviour is unchanged. It is set through the exported
+  `Users.WriteGate` field, which matches the other optional `Users` settings, and through
+  `TokenGuardOptions.WriteGate`, which matches the options struct of `NewTokenGuard`.
+- Every write statement runs inside exactly one `Enter`/`release` pair. The release is deferred, so it also runs on
+  panic. No operation enters the gate while it already holds it. `UpsertUser` enters once, either in its own update
+  or in the `CreateUser` call it delegates to.
+- `EnsureSystemTablesWithWriteGate` holds the gate once for the whole schema call. `EnsureSystemTables` keeps its
+  signature and uses no gate.
+- Gate errors are returned as `*WriteGateError`, which unwraps to the gate's error. `errors.Is` finds
+  `domain.ErrWritePaused`, so hosts can answer HTTP 503 `write_paused`. `ResolveSocialUser` returns gate errors
+  directly instead of passing them to its concurrent-callback conflict handling.
+- The `api_tokens.last_used_at` updates are best-effort. The `WriteGate` interface has no non-blocking attempt, so
+  the update calls `Enter` with a context limited to `LastUsedUpdateTimeout` (10 ms). If the gate does not admit it,
+  the update is skipped and authentication succeeds. A skipped update leaves the previous `last_used_at`.
+
+Limitation: Laravel Go writes sessions and remember-me state, including the framework `sessions` table, through its
+own database layer. Those writes are outside fastygo/auth and are not admitted by this gate.
+
+Tests: a guarding SQLite driver fails the test when a write statement runs without an active `Enter`. It covers every
+exported write method, including `LinkSocial` and `UnlinkSocial` through the Laravel Go callback and disconnect
+routes. A concurrency test under `-race` pauses the gate while writers run and checks that no write lands during the
+pause. Other tests check that each operation enters the gate exactly once, that gate errors are preserved, and that
+`last_used_at` is skipped while paused.

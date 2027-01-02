@@ -55,6 +55,10 @@ type Users struct {
 	// TenantOf optionally resolves the tenant of a loaded user. The users
 	// table has no tenant column.
 	TenantOf func(ctx context.Context, u *User) (string, error)
+	// WriteGate optionally admits every write of this provider, including
+	// social login, linking, unlinking and the dev seed. Nil means no gate.
+	// Set it before the provider is used concurrently. See [WriteGate].
+	WriteGate WriteGate
 }
 
 var (
@@ -209,7 +213,7 @@ func (p *Users) CreateUser(ctx context.Context, email, name, role, password stri
 	}
 	id := NewULID()
 	ts := now()
-	_, err := p.db.ExecContext(ctx, p.bind(`INSERT INTO users (id, email, name, role, provider, password_hash, created_at, updated_at)
+	_, err := p.execWrite(ctx, p.bind(`INSERT INTO users (id, email, name, role, provider, password_hash, created_at, updated_at)
 		VALUES (?, ?, ?, ?, 'local', ?, ?, ?)`), id, email, name, role, hashed, ts, ts)
 	if err != nil {
 		return nil, err
@@ -240,13 +244,13 @@ func (p *Users) UpsertUser(ctx context.Context, email, name, role, password stri
 		if err != nil {
 			return nil, err
 		}
-		_, err = p.db.ExecContext(ctx, p.bind("UPDATE users SET name = ?, role = ?, password_hash = ?, updated_at = ? WHERE id = ?"),
+		_, err = p.execWrite(ctx, p.bind("UPDATE users SET name = ?, role = ?, password_hash = ?, updated_at = ? WHERE id = ?"),
 			name, role, h, ts, existing.ID)
 		if err != nil {
 			return nil, err
 		}
 	} else {
-		_, err = p.db.ExecContext(ctx, p.bind("UPDATE users SET name = ?, role = ?, updated_at = ? WHERE id = ?"),
+		_, err = p.execWrite(ctx, p.bind("UPDATE users SET name = ?, role = ?, updated_at = ? WHERE id = ?"),
 			name, role, ts, existing.ID)
 		if err != nil {
 			return nil, err
@@ -258,7 +262,7 @@ func (p *Users) UpsertUser(ctx context.Context, email, name, role, password stri
 // UpdatePassword stores hash in password_hash and updates user.
 func (p *Users) UpdatePassword(ctx context.Context, user *User, hashed string) error {
 	ts := now()
-	_, err := p.db.ExecContext(ctx, p.bind("UPDATE users SET password_hash = ?, updated_at = ? WHERE id = ?"), hashed, ts, user.ID)
+	_, err := p.execWrite(ctx, p.bind("UPDATE users SET password_hash = ?, updated_at = ? WHERE id = ?"), hashed, ts, user.ID)
 	if err != nil {
 		return err
 	}
@@ -274,7 +278,7 @@ func (p *Users) UpdateEmail(ctx context.Context, user *User, email string) error
 		return errors.New("auth: email is required")
 	}
 	ts := now()
-	_, err := p.db.ExecContext(ctx, p.bind("UPDATE users SET email = ?, email_verified_at = NULL, updated_at = ? WHERE id = ?"), email, ts, user.ID)
+	_, err := p.execWrite(ctx, p.bind("UPDATE users SET email = ?, email_verified_at = NULL, updated_at = ? WHERE id = ?"), email, ts, user.ID)
 	if err != nil {
 		return err
 	}
@@ -290,9 +294,9 @@ func (p *Users) UpdateRememberToken(ctx context.Context, user *User, token strin
 	stored := HashRememberToken(token)
 	var err error
 	if old := user.AuthRememberToken(); old == "" {
-		_, err = p.db.ExecContext(ctx, p.bind("UPDATE users SET remember_token = ? WHERE id = ? AND (remember_token IS NULL OR remember_token = '')"), stored, user.ID)
+		_, err = p.execWrite(ctx, p.bind("UPDATE users SET remember_token = ? WHERE id = ? AND (remember_token IS NULL OR remember_token = '')"), stored, user.ID)
 	} else {
-		_, err = p.db.ExecContext(ctx, p.bind("UPDATE users SET remember_token = ? WHERE id = ? AND remember_token = ?"), stored, user.ID, old)
+		_, err = p.execWrite(ctx, p.bind("UPDATE users SET remember_token = ? WHERE id = ? AND remember_token = ?"), stored, user.ID, old)
 	}
 	if err != nil {
 		return err
@@ -313,7 +317,7 @@ func HashRememberToken(raw string) string {
 // MarkEmailAsVerified sets email_verified_at to the current UTC timestamp.
 func (p *Users) MarkEmailAsVerified(ctx context.Context, user *User) error {
 	ts := now()
-	_, err := p.db.ExecContext(ctx, p.bind("UPDATE users SET email_verified_at = ?, updated_at = ? WHERE id = ?"), ts, ts, user.ID)
+	_, err := p.execWrite(ctx, p.bind("UPDATE users SET email_verified_at = ?, updated_at = ? WHERE id = ?"), ts, ts, user.ID)
 	if err != nil {
 		return err
 	}
@@ -363,7 +367,7 @@ func (p *Users) UpdateTwoFactor(ctx context.Context, user *User, update lgauth.T
 		args = append(args, *user.twoFactorRaw)
 	}
 
-	res, err := p.db.ExecContext(ctx, p.bind("UPDATE users SET "+setClause+" WHERE "+where.String()), args...)
+	res, err := p.execWrite(ctx, p.bind("UPDATE users SET "+setClause+" WHERE "+where.String()), args...)
 	if err != nil {
 		return nil, err
 	}

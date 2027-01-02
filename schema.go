@@ -77,6 +77,20 @@ CREATE INDEX IF NOT EXISTS api_tokens_tenant_id_index ON api_tokens (tenant_id);
 // EnsureSystemTables idempotently creates the Entity v3 system tables and adds
 // remember_token, email_verified_at and two_factor columns on users if missing.
 func EnsureSystemTables(ctx context.Context, db *sql.DB, dialect Dialect) error {
+	return EnsureSystemTablesWithWriteGate(ctx, db, dialect, nil)
+}
+
+// EnsureSystemTablesWithWriteGate is [EnsureSystemTables] admitted by gate.
+// The whole call holds the gate once, from before the first statement until
+// after the last one, so a backup pause never observes a partially migrated
+// schema. A nil gate behaves like EnsureSystemTables. If gate rejects the
+// call, the returned error is a [*WriteGateError].
+func EnsureSystemTablesWithWriteGate(ctx context.Context, db *sql.DB, dialect Dialect, gate WriteGate) error {
+	release, err := enterWriteGate(ctx, gate)
+	if err != nil {
+		return err
+	}
+	defer release()
 	if _, err := db.ExecContext(ctx, SystemTablesDDL); err != nil {
 		return err
 	}

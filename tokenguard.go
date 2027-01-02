@@ -102,6 +102,11 @@ type TokenGuardOptions struct {
 	RevokedColumn bool
 	// Now returns the current time; nil means time.Now.
 	Now func() time.Time
+	// WriteGate optionally admits every write of this guard: creating,
+	// revoking and deleting tokens. The best-effort last_used_at update also
+	// enters the gate, but waits at most [LastUsedUpdateTimeout] and is
+	// skipped when the gate does not admit it. Nil means no gate.
+	WriteGate WriteGate
 }
 
 // TokenGuard authenticates Authorization: Bearer tokens against api_tokens.
@@ -254,8 +259,7 @@ func (g *TokenGuard) Authenticate(r *http.Request) (domain.Principal, error) {
 	if err != nil {
 		return nil, err
 	}
-	_, _ = g.db.ExecContext(ctx, g.bind("UPDATE api_tokens SET last_used_at = ? WHERE id = ?"),
-		g.opts.Now().UTC().Format(time.RFC3339Nano), rec.ID)
+	g.touchLastUsed(ctx, rec.ID, g.opts.Now().UTC().Format(time.RFC3339Nano))
 	return domain.WithTenant(p, tenantID), nil
 }
 
@@ -412,7 +416,7 @@ func (g *TokenGuard) AuthenticateRecord(r *http.Request) (domain.Principal, Toke
 		return nil, TokenRecord{}, err
 	}
 	nowStr := g.opts.Now().UTC().Format(time.RFC3339Nano)
-	_, _ = g.db.ExecContext(ctx, g.bind("UPDATE api_tokens SET last_used_at = ? WHERE id = ?"), nowStr, rec.ID)
+	g.touchLastUsed(ctx, rec.ID, nowStr)
 	rec.LastUsedAt = nowStr
 	return domain.WithTenant(p, tenantID), rec, nil
 }
@@ -448,10 +452,10 @@ func (g *TokenGuard) CreateToken(ctx context.Context, tenantID, userID, name str
 		if tenantID != "" {
 			tid = tenantID
 		}
-		_, err = g.db.ExecContext(ctx, g.bind(`INSERT INTO api_tokens (id, name, token_hash, scopes, user_id, tenant_id, expires_at, created_at)
+		_, err = g.execWrite(ctx, g.bind(`INSERT INTO api_tokens (id, name, token_hash, scopes, user_id, tenant_id, expires_at, created_at)
 			VALUES (?, ?, ?, ?, ?, ?, ?, ?)`), id, name, issued.Hash, string(scJSON), uid, tid, expStr, created)
 	} else {
-		_, err = g.db.ExecContext(ctx, g.bind(`INSERT INTO api_tokens (id, name, token_hash, scopes, user_id, expires_at, created_at)
+		_, err = g.execWrite(ctx, g.bind(`INSERT INTO api_tokens (id, name, token_hash, scopes, user_id, expires_at, created_at)
 			VALUES (?, ?, ?, ?, ?, ?, ?)`), id, name, issued.Hash, string(scJSON), uid, expStr, created)
 	}
 	if err != nil {
@@ -536,18 +540,18 @@ func (g *TokenGuard) RevokeToken(ctx context.Context, tenantID, id string) error
 		revAt := g.opts.Now().UTC().Format(time.RFC3339Nano)
 		if g.opts.TenantColumn {
 			if tenantID == "" {
-				res, err = g.db.ExecContext(ctx, g.bind("UPDATE api_tokens SET revoked_at = ? WHERE id = ? AND (tenant_id IS NULL OR tenant_id = '') AND revoked_at IS NULL"), revAt, id)
+				res, err = g.execWrite(ctx, g.bind("UPDATE api_tokens SET revoked_at = ? WHERE id = ? AND (tenant_id IS NULL OR tenant_id = '') AND revoked_at IS NULL"), revAt, id)
 			} else {
-				res, err = g.db.ExecContext(ctx, g.bind("UPDATE api_tokens SET revoked_at = ? WHERE id = ? AND tenant_id = ? AND revoked_at IS NULL"), revAt, id, tenantID)
+				res, err = g.execWrite(ctx, g.bind("UPDATE api_tokens SET revoked_at = ? WHERE id = ? AND tenant_id = ? AND revoked_at IS NULL"), revAt, id, tenantID)
 			}
 		} else {
-			res, err = g.db.ExecContext(ctx, g.bind("UPDATE api_tokens SET revoked_at = ? WHERE id = ? AND revoked_at IS NULL"), revAt, id)
+			res, err = g.execWrite(ctx, g.bind("UPDATE api_tokens SET revoked_at = ? WHERE id = ? AND revoked_at IS NULL"), revAt, id)
 		}
 	} else {
 		if g.opts.TenantColumn {
-			res, err = g.db.ExecContext(ctx, g.bind("DELETE FROM api_tokens WHERE id = ? AND tenant_id = ?"), id, tenantID)
+			res, err = g.execWrite(ctx, g.bind("DELETE FROM api_tokens WHERE id = ? AND tenant_id = ?"), id, tenantID)
 		} else {
-			res, err = g.db.ExecContext(ctx, g.bind("DELETE FROM api_tokens WHERE id = ?"), id)
+			res, err = g.execWrite(ctx, g.bind("DELETE FROM api_tokens WHERE id = ?"), id)
 		}
 	}
 	if err != nil {

@@ -310,3 +310,46 @@ Other custom callback paths are mounted only for the static providers, or must b
 ## License
 
 Apache License 2.0, the same as `fastygo/core` and `fastygo/server`. See [LICENSE](LICENSE).
+
+## Write gate for consistent backups
+
+fastygo/server provides `sqlstore.WriteGate` and `sqlstore.NewPauseGate`, so a consistent backup can pause writes.
+`Users` and `TokenGuard` write directly to `*sql.DB`, so a host that wants those writes paused too passes the same gate
+to them.
+
+```go
+// WriteGate controls admission of database writes.
+type WriteGate interface {
+    Enter(ctx context.Context) (release func(), err error)
+}
+```
+
+`auth.WriteGate` is structurally identical to `sqlstore.WriteGate`, so a `*sqlstore.PauseGate` satisfies it. This
+package declares its own interface instead of importing the server type, because the `fastygo/server` version required
+by this module predates the server write gate. Importing it would force every host to upgrade `fastygo/server`.
+
+Set the gate before the provider or guard is used concurrently:
+
+- `Users.WriteGate`: an exported field, like the other optional `Users` settings. It covers `CreateUser`,
+  `UpsertUser`, `UpdatePassword`, `UpdateEmail`, `UpdateRememberToken`, `MarkEmailAsVerified`, `UpdateTwoFactor`,
+  `SeedDevAdmin`, social login and linking (`ResolveSocialUser`), `LinkSocial` and `UnlinkSocial`.
+- `TokenGuardOptions.WriteGate`: covers `CreateToken`, `RevokeToken` and the best-effort `last_used_at` update in
+  `Authenticate` and `AuthenticateRecord`.
+- `EnsureSystemTablesWithWriteGate(ctx, db, dialect, gate)`: like `EnsureSystemTables`, but holds the gate once for
+  the whole call. `EnsureSystemTables` is unchanged and uses no gate.
+
+Each write operation enters the gate once, before its statement, and releases it afterwards, including on panic.
+Operations never enter the gate again while they hold it. When `Enter` fails, the operation returns a
+`*auth.WriteGateError` whose `Unwrap` returns the gate error. `errors.Is` therefore finds errors such as the server's
+`domain.ErrWritePaused`, and hosts can map them to HTTP 503 `write_paused`. Social login returns the gate error
+unchanged instead of treating it as a concurrent-callback conflict.
+
+The `api_tokens.last_used_at` update is best-effort. It calls `Enter` with a context limited to
+`LastUsedUpdateTimeout` (10 ms). If the gate does not admit the update in that time, for example during a backup
+pause, the update is skipped. Authentication still succeeds and never waits for the pause to end. A skipped update
+only leaves `last_used_at` at its previous value.
+
+**Limitation:** Laravel Go writes its own sessions and remember-me state, for example the `sessions` table and session
+payloads, through the framework's database layer. Those writes do not pass through `Users` or `TokenGuard`, so this
+gate does not pause them. A backup that must also freeze framework session writes has to pause them in the host or the
+framework.

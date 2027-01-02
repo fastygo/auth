@@ -191,7 +191,7 @@ func (p *Users) linkSocialProfile(ctx context.Context, userID string, profile *s
 		}
 		return nil, fmt.Errorf("%w (current provider %q)", ErrSocialAlreadyLinked, u.Provider)
 	}
-	res, err := p.db.ExecContext(ctx, p.bind("UPDATE users SET provider = ?, external_id = ?, updated_at = ? WHERE id = ? AND COALESCE(provider, 'local') IN ('local', '') AND (external_id IS NULL OR external_id = '')"),
+	res, err := p.execWrite(ctx, p.bind("UPDATE users SET provider = ?, external_id = ?, updated_at = ? WHERE id = ? AND COALESCE(provider, 'local') IN ('local', '') AND (external_id IS NULL OR external_id = '')"),
 		provider, profile.ID, now(), u.ID)
 	if err != nil {
 		owner, readErr := p.one(ctx, "external_id = ?", profile.ID)
@@ -251,7 +251,7 @@ func (p *Users) UnlinkSocial(ctx context.Context, user *User) error {
 		return ErrSocialUnlinkNoPassword
 	}
 	ts := now()
-	res, err := p.db.ExecContext(ctx, p.bind("UPDATE users SET provider = 'local', external_id = NULL, updated_at = ? WHERE id = ? AND password_hash = ?"),
+	res, err := p.execWrite(ctx, p.bind("UPDATE users SET provider = 'local', external_id = NULL, updated_at = ? WHERE id = ? AND password_hash = ?"),
 		ts, u.ID, u.AuthPassword())
 	if err != nil {
 		return err

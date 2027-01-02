@@ -71,7 +71,7 @@ func (p *Users) SeedDevAdmin(ctx context.Context, env func(string) string) (bool
 		return false, err
 	}
 	ts := now()
-	_, err = p.db.ExecContext(ctx, p.bind(`INSERT INTO users (id, email, name, role, provider, password_hash, created_at, updated_at)
+	_, err = p.execWrite(ctx, p.bind(`INSERT INTO users (id, email, name, role, provider, password_hash, created_at, updated_at)
 		VALUES (?, ?, ?, 'admin', 'local', ?, ?, ?)`), NewULID(), DevAdminEmail, DevAdminLogin, hashed, ts, ts)
 	if err != nil {
 		return false, err

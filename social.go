@@ -113,9 +113,12 @@ func (p *Users) ResolveSocialUser(ctx context.Context, profile *social.Profile, 
 		if !verified {
 			return nil, ErrSocialEmailNotVerified
 		}
-		res, err := p.db.ExecContext(ctx, p.bind("UPDATE users SET provider = ?, external_id = ?, email_verified_at = COALESCE(NULLIF(email_verified_at, ''), ?), updated_at = ? WHERE id = ? AND provider = 'local' AND (external_id IS NULL OR external_id = '')"),
+		res, err := p.execWrite(ctx, p.bind("UPDATE users SET provider = ?, external_id = ?, email_verified_at = COALESCE(NULLIF(email_verified_at, ''), ?), updated_at = ? WHERE id = ? AND provider = 'local' AND (external_id IS NULL OR external_id = '')"),
 			provider, profile.ID, ts, ts, u.id)
 		if err != nil {
+			if isWriteGateError(err) {
+				return nil, err
+			}
 			return p.socialWriteFailed(ctx, profile, err)
 		}
 		changed, err := res.RowsAffected()
@@ -149,9 +152,12 @@ func (p *Users) ResolveSocialUser(ctx context.Context, profile *social.Profile, 
 	id := NewULID()
 	// password_hash NULL is the starter convention for an account without a
 	// local password; the framework rejects every password for such an account.
-	_, err = p.db.ExecContext(ctx, p.bind("INSERT INTO users (id, email, name, role, provider, external_id, password_hash, email_verified_at, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, NULL, ?, ?, ?)"),
+	_, err = p.execWrite(ctx, p.bind("INSERT INTO users (id, email, name, role, provider, external_id, password_hash, email_verified_at, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, NULL, ?, ?, ?)"),
 		id, email, name, role, provider, profile.ID, verifiedAt, ts, ts)
 	if err != nil {
+		if isWriteGateError(err) {
+			return nil, err
+		}
 		return p.socialWriteFailed(ctx, profile, err)
 	}
 	return p.socialFound(ctx, id)
